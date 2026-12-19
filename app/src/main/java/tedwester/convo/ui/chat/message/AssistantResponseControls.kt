@@ -1,6 +1,7 @@
 ﻿package tedwester.convo.ui.chat.message
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,76 +44,63 @@ internal fun AssistantResponseControls(
     // the shared slot count — otherwise they stay dead on image and video replies.
     val hasAudio = message.hasAudioAttachment()
     val hasDownloadableMedia = hasAudio || message.hasVideoAttachment()
+    val usageSummary = if (showUsageLabel) formatUsageSummary(usage) else null
 
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 6.dp)
-            .height(36.dp)
             .graphicsLayer { alpha = controlsAlpha.coerceIn(0f, 1f) },
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MessageActionButton(
-                painter = ConvoIcons.Repeat(),
-                contentDescription = "Regenerate",
-                enabled = responseActionsEnabled && onRegenerate != null,
-                onClick = { onRegenerate?.invoke() },
-            )
-            CopyButton(
-                enabled = controlsVisible && message.hasCopyableContent(),
-                onCopy = onCopy,
-            )
-            MessageActionButton(
-                painter = ConvoIcons.Share2(),
-                contentDescription = "Share",
-                enabled = controlsVisible,
-                onClick = onShare,
-            )
-            if (hasAudio && onToggleVoiceDisplay != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 MessageActionButton(
-                    painter = if (showVoiceAsText) {
-                        ConvoIcons.Speech()
-                    } else {
-                        ConvoIcons.Type()
-                    },
-                    contentDescription = if (showVoiceAsText) {
-                        "Show voice message"
-                    } else {
-                        "Show text"
-                    },
-                    enabled = controlsVisible,
-                    onClick = onToggleVoiceDisplay,
+                    painter = ConvoIcons.Repeat(),
+                    contentDescription = "Regenerate",
+                    enabled = responseActionsEnabled && onRegenerate != null,
+                    onClick = { onRegenerate?.invoke() },
                 )
-            }
-            if (hasDownloadableMedia && onDownload != null) {
+                CopyButton(
+                    enabled = controlsVisible && message.hasCopyableContent(),
+                    onCopy = onCopy,
+                )
                 MessageActionButton(
-                    painter = ConvoIcons.Download(),
-                    contentDescription = "Download",
+                    painter = ConvoIcons.Share2(),
+                    contentDescription = "Share",
                     enabled = controlsVisible,
-                    onClick = onDownload,
+                    onClick = onShare,
                 )
-            }
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (showUsageLabel) {
-                formatUsageSummary(usage)?.let { summary ->
-                    Text(
-                        text = summary,
-                        style = TextStyle(
-                            fontFamily = AssistantSerifFamily,
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                            color = muted,
-                        ),
-                        maxLines = 1,
+                if (hasAudio && onToggleVoiceDisplay != null) {
+                    MessageActionButton(
+                        painter = if (showVoiceAsText) {
+                            ConvoIcons.Speech()
+                        } else {
+                            ConvoIcons.Type()
+                        },
+                        contentDescription = if (showVoiceAsText) {
+                            "Show voice message"
+                        } else {
+                            "Show text"
+                        },
+                        enabled = controlsVisible,
+                        onClick = onToggleVoiceDisplay,
+                    )
+                }
+                if (hasDownloadableMedia && onDownload != null) {
+                    MessageActionButton(
+                        painter = ConvoIcons.Download(),
+                        contentDescription = "Download",
+                        enabled = controlsVisible,
+                        onClick = onDownload,
                     )
                 }
             }
@@ -126,6 +114,20 @@ internal fun AssistantResponseControls(
                     counterColor = muted,
                 )
             }
+        }
+        if (usageSummary != null) {
+            Text(
+                text = usageSummary,
+                style = TextStyle(
+                    fontFamily = AssistantSerifFamily,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = muted,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 9.dp, top = 2.dp),
+            )
         }
     }
 }
