@@ -16,6 +16,7 @@ import tedwester.convo.ui.chat.message.saveMediaAttachmentsToGallery
 import tedwester.convo.features.chat.data.VoicePreferences
 import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.features.chat.model.ChatMessage
+import tedwester.convo.features.chat.model.withSearchesFinalized
 import tedwester.convo.features.chat.model.MessageAuthor
 import tedwester.convo.features.chat.model.asStopped
 import tedwester.convo.features.chat.model.ensureVariantContinuations
@@ -340,6 +341,7 @@ private fun ChatState.settleInterruptedAssistant(index: Int) {
             statusLabel = null,
             thinkingStartedAtElapsed = null,
             webSearchSteps = existing.webSearchSteps.map { it.copy(isSearching = false) },
+            segments = existing.segments.withSearchesFinalized(),
             variants = variants,
             variantIndex = variants.lastIndex,
         )
@@ -353,6 +355,9 @@ private fun ChatState.settleInterruptedAssistant(index: Int) {
             statusLabel = null,
             thinkingStartedAtElapsed = null,
             webSearchSteps = existing.webSearchSteps.map { it.copy(isSearching = false) },
+            // The interrupted attempt produced no text, so its segments
+            // (at most a search) don't describe the restored reply.
+            segments = emptyList(),
             variantIndex = saved.lastIndex,
         )
         return
@@ -433,6 +438,7 @@ internal fun ChatState.regenerateImpl(messageId: Long) {
             content = "",
             attachments = emptyList(),
             isStreaming = true,
+            segments = emptyList(),
             variants = priorVariants,
             attachmentVariants = existing.savedAttachmentVariants(),
             variantIndex = priorVariants.size.coerceAtLeast(0),
@@ -462,6 +468,7 @@ internal fun ChatState.regenerateImpl(messageId: Long) {
                 content = "",
                 attachments = emptyList(),
                 isStreaming = true,
+                segments = emptyList(),
                 statusLabel = "Generating image…",
                 attachmentVariants = priorAttachments,
                 variantIndex = priorAttachments.size.coerceAtLeast(0),
@@ -483,6 +490,7 @@ internal fun ChatState.regenerateImpl(messageId: Long) {
                 content = "",
                 attachments = emptyList(),
                 isStreaming = true,
+                segments = emptyList(),
                 statusLabel = "Generating video…",
                 attachmentVariants = priorAttachments,
                 variantIndex = priorAttachments.size.coerceAtLeast(0),
@@ -504,6 +512,7 @@ internal fun ChatState.regenerateImpl(messageId: Long) {
                 content = "",
                 attachments = emptyList(),
                 isStreaming = true,
+                segments = emptyList(),
                 statusLabel = "Transcribing…",
                 variants = priorVariants,
                 variantIndex = priorVariants.size.coerceAtLeast(0),
@@ -547,6 +556,13 @@ internal fun ChatState.regenerateImpl(messageId: Long) {
     } else {
         existing.webSearchStepVariants
     }
+    val priorSegments = if (existing.segmentVariants.isNotEmpty()) {
+        existing.segmentVariants
+    } else if (existing.segments.isNotEmpty() && prior.size == 1) {
+        listOf(existing.segments)
+    } else {
+        existing.segmentVariants
+    }
     messages[index] = existing.copy(
         content = "",
         attachments = emptyList(),
@@ -555,6 +571,8 @@ internal fun ChatState.regenerateImpl(messageId: Long) {
         thoughtDurationVariants = priorThoughtDurations,
         webSearchSteps = emptyList(),
         webSearchStepVariants = priorWebSearch,
+        segments = emptyList(),
+        segmentVariants = priorSegments,
         stoppedWhileThinking = false,
         expectStreamedThinking = snapshotExpectStreamedThinking(model),
         expectWebSearch = isSearchEnabled && model.supportsWebSearch,

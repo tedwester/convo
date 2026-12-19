@@ -48,6 +48,17 @@ internal fun List<List<WebSearchStep>>.appendAlignedSearch(
         listOf(newSteps)
     }
 
+internal fun List<List<AssistantSegment>>.appendAlignedSegments(
+    priorSize: Int,
+    append: Boolean,
+    newSegments: List<AssistantSegment>,
+): List<List<AssistantSegment>> =
+    if (append && priorSize > 0) {
+        alignedWithVariantCount(priorSize) { emptyList() } + listOf(newSegments)
+    } else {
+        listOf(newSegments)
+    }
+
 internal fun ChatMessage.withActiveVariantFields(index: Int): ChatMessage {
     val saved = savedVariants()
     val clamped = clampVariantIndex(index)
@@ -59,6 +70,9 @@ internal fun ChatMessage.withActiveVariantFields(index: Int): ChatMessage {
     val webSearchForVariant = webSearchStepVariants.getOrNull(clamped)
         ?: webSearchSteps.takeIf { clamped == variantIndex }
         ?: emptyList()
+    val segmentsForVariant = segmentVariants.getOrNull(clamped)
+        ?: segments.takeIf { clamped == variantIndex }
+        ?: emptyList()
     val attachmentsForVariant = savedAttachmentVariants().getOrNull(clamped)
         ?: attachments.takeIf { clamped == variantIndex }
         ?: emptyList()
@@ -68,6 +82,7 @@ internal fun ChatMessage.withActiveVariantFields(index: Int): ChatMessage {
         reasoning = reasoningForVariant,
         thoughtDurationMs = thoughtDurationForVariant,
         webSearchSteps = webSearchForVariant,
+        segments = segmentsForVariant,
         variantIndex = clamped,
         variants = variants.ifEmpty { saved },
         attachmentVariants = attachmentVariants.ifEmpty { savedAttachmentVariants() },

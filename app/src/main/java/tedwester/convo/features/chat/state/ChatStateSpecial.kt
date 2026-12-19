@@ -52,6 +52,7 @@ internal fun ChatState.runSpeechReply(
         if (index >= 0) {
             messages[index] = messages[index].copy(
                 content = "",
+                segments = emptyList(),
                 isStreaming = true,
                 statusLabel = label,
                 showVoiceAsTextFirst = showTextFirst,
@@ -179,6 +180,7 @@ internal fun ChatState.runTranscriptionCompletion(
         val index = messages.indexOfFirst { it.id == id }
         if (index >= 0) {
             messages[index] = messages[index].copy(
+                segments = emptyList(),
                 isStreaming = true,
                 statusLabel = "Transcribing…",
             )
@@ -252,6 +254,7 @@ internal fun ChatState.runImageCompletion(
         val index = messages.indexOfFirst { it.id == id }
         if (index >= 0) {
             messages[index] = messages[index].copy(
+                segments = emptyList(),
                 isStreaming = true,
                 statusLabel = "Generating image…",
             )
@@ -326,6 +329,7 @@ internal fun ChatState.runVideoCompletion(
         val index = messages.indexOfFirst { it.id == id }
         if (index >= 0) {
             messages[index] = messages[index].copy(
+                segments = emptyList(),
                 isStreaming = true,
                 statusLabel = "Generating video…",
             )

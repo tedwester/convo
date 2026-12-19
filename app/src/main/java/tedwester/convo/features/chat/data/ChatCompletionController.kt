@@ -30,6 +30,8 @@ import tedwester.convo.core.network.model.OpenRouterModel
 import tedwester.convo.core.network.model.ReasoningRequest
 import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.ui.chat.message.saveMediaAttachmentsToGallery
+import tedwester.convo.features.chat.model.AssistantSegment
+import tedwester.convo.features.chat.model.AssistantSegmentBuilder
 import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.features.chat.model.EMPTY_RESPONSE_TEXT
 import tedwester.convo.features.chat.model.STOPPED_RESPONSE_TEXT
@@ -37,6 +39,7 @@ import tedwester.convo.features.chat.model.WebSearchStep
 import tedwester.convo.features.chat.model.appendAlignedDurations
 import tedwester.convo.features.chat.model.appendAlignedReasoning
 import tedwester.convo.features.chat.model.appendAlignedSearch
+import tedwester.convo.features.chat.model.appendAlignedSegments
 import tedwester.convo.features.chat.model.asStopped
 import java.util.concurrent.ConcurrentHashMap
 
@@ -271,6 +274,7 @@ class ChatCompletionController(
     private suspend fun runStream(request: CompletionRequest, session: Session) {
         val contentBuffer = StringBuilder()
         val reasoningBuffer = StringBuilder()
+        val segmentBuilder = AssistantSegmentBuilder()
         // OpenRouter repeats the cumulative images[] array on every SSE event
         // for image-output chat models. Track seen URLs so each image is
         // appended once instead of stacking N duplicate placeholders.
@@ -308,17 +312,42 @@ class ChatCompletionController(
                 maxTokens = request.maxTokens,
                 requestImageOutput = request.model.supportsImageOutput,
             ).collect { delta ->
+                // Keep text and search runs in stream order. A snapshot that
+                // updates the currently open search (e.g. its citations
+                // landing) belongs before any text in the same delta; a
+                // snapshot that starts a new search belongs after text that
+                // preceded it in the same delta.
+                val searchUpdatesOpenSearch =
+                    delta.webSearchSteps != null && segmentBuilder.hasOpenSearch
+                if (searchUpdatesOpenSearch) {
+                    segmentBuilder.onSearchSteps(delta.webSearchSteps!!)
+                }
                 delta.content?.let { chunk ->
                     // Streaming text fragments ("Hello " + "world") must be
                     // appended verbatim — no extra separators. Only duplicate
-                    // image blocks are filtered out.
+                    // image blocks are filtered out. The one exception is
+                    // text resuming after a search: the model paused
+                    // mid-reply for the tool call, so without a break the
+                    // resumed run would glue straight onto the pre-search
+                    // text ("…word" + "next…").
                     val filtered = AssistantImages.stripDuplicateMarkdownImages(chunk, seenImageUrls)
                     if (filtered.isNotEmpty()) {
                         if (contentBuffer.isEmpty() && filtered.isNotBlank()) {
                             captureThoughtDurationIfNeeded()
                         }
+                        if (segmentBuilder.hasOpenSearch &&
+                            contentBuffer.isNotEmpty() &&
+                            !contentBuffer.last().isWhitespace() &&
+                            !filtered.first().isWhitespace()
+                        ) {
+                            contentBuffer.append("\n\n")
+                        }
                         contentBuffer.append(filtered)
+                        segmentBuilder.onText(filtered)
                     }
+                }
+                if (!searchUpdatesOpenSearch) {
+                    delta.webSearchSteps?.let { segmentBuilder.onSearchSteps(it) }
                 }
                 delta.reasoning?.let { reasoningBuffer.append(it) }
                 val now = SystemClock.elapsedRealtime()
@@ -332,6 +361,7 @@ class ChatCompletionController(
                             isStreaming = true,
                             thoughtDurationMs = thoughtDurationMs,
                             webSearchSteps = delta.webSearchSteps,
+                            segments = segmentBuilder.snapshot(),
                         )
                     }
                     emitUpdate(session, isRunning = true)
@@ -349,6 +379,7 @@ class ChatCompletionController(
                             isStreaming = true,
                             thoughtDurationMs = thoughtDurationMs,
                             webSearchSteps = steps,
+                            segments = segmentBuilder.snapshot(),
                         )
                     }
                     emitUpdate(session, isRunning = true)
@@ -365,6 +396,7 @@ class ChatCompletionController(
                     text = finalText,
                     reasoning = finalReasoning,
                     thoughtDurationMs = resolveThoughtDuration(),
+                    segments = segmentBuilder.snapshot(finalized = true),
                 )
             }
             if (!session.userStopped) {
@@ -386,6 +418,7 @@ class ChatCompletionController(
                             thoughtDurationMs = resolveThoughtDuration(),
                             stoppedWhileThinking = finalText == STOPPED_RESPONSE_TEXT &&
                                 request.reasoning?.exclude == false,
+                            segments = segmentBuilder.snapshot(finalized = true),
                         )
                     }
                     onCompleted(session, success = true)
@@ -411,6 +444,7 @@ class ChatCompletionController(
                     text = finalText,
                     reasoning = finalReasoning,
                     thoughtDurationMs = resolveThoughtDuration(),
+                    segments = segmentBuilder.snapshot(finalized = true),
                 )
             }
             if (!session.userStopped) {
@@ -535,6 +569,13 @@ class ChatCompletionController(
             } else {
                 Triple(listOf(resolvedContent), listOf(attachments), 0)
             }
+        // Special generations replace the reply wholesale, so any segments
+        // recorded for the previous reply no longer describe it.
+        val nextSegments = existing.segmentVariants.appendAlignedSegments(
+            priorVariants.size,
+            session.appendVariant && slotCount > 0 && priorVariants.isNotEmpty(),
+            emptyList(),
+        )
         session.messages[index] = existing.copy(
             content = resolvedContent,
             attachments = attachments,
@@ -542,6 +583,8 @@ class ChatCompletionController(
             statusLabel = null,
             variants = nextVariants,
             attachmentVariants = nextAttachmentVariants,
+            segments = emptyList(),
+            segmentVariants = nextSegments,
             reasoning = "",
             reasoningVariants = emptyList(),
             variantIndex = nextIndex,
@@ -562,6 +605,7 @@ class ChatCompletionController(
         isStreaming: Boolean,
         thoughtDurationMs: Long? = null,
         webSearchSteps: List<WebSearchStep>? = null,
+        segments: List<AssistantSegment>? = null,
     ) {
         val index = session.messages.indexOfFirst { it.id == session.assistantId }
         if (index < 0) return
@@ -572,6 +616,7 @@ class ChatCompletionController(
             isStreaming = isStreaming,
             thoughtDurationMs = thoughtDurationMs ?: existing.thoughtDurationMs,
             webSearchSteps = webSearchSteps ?: existing.webSearchSteps,
+            segments = segments ?: existing.segments,
         )
     }
 
@@ -581,6 +626,7 @@ class ChatCompletionController(
         reasoning: String,
         thoughtDurationMs: Long? = null,
         stoppedWhileThinking: Boolean = false,
+        segments: List<AssistantSegment> = emptyList(),
     ) {
         val index = session.messages.indexOfFirst { it.id == session.assistantId }
         if (index < 0) return
@@ -605,6 +651,22 @@ class ChatCompletionController(
             step.copy(isSearching = false)
         }
         val nextWebSearch = priorWebSearch.appendAlignedSearch(prior.size, appending, finalizedWebSearch)
+        // A substituted final text (empty/stopped/error) never passed
+        // through the builder, so give it a text segment to render after
+        // any search that did run.
+        val hasTextSegment = segments.any {
+            it is AssistantSegment.Text && it.text.isNotBlank()
+        }
+        val finalizedSegments = if (hasTextSegment || text.isBlank()) {
+            segments
+        } else {
+            segments + AssistantSegment.Text(text)
+        }
+        val nextSegments = existing.segmentVariants.appendAlignedSegments(
+            prior.size,
+            appending,
+            finalizedSegments,
+        )
         session.messages[index] = existing.copy(
             content = text,
             reasoning = reasoning,
@@ -614,6 +676,8 @@ class ChatCompletionController(
             thoughtDurationVariants = nextThoughtDurations,
             webSearchSteps = finalizedWebSearch,
             webSearchStepVariants = nextWebSearch,
+            segments = finalizedSegments,
+            segmentVariants = nextSegments,
             stoppedWhileThinking = stoppedWhileThinking,
             variantIndex = nextVariants.lastIndex,
             isStreaming = false,

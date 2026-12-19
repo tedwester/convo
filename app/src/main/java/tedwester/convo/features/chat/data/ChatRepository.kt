@@ -5,6 +5,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import tedwester.convo.features.chat.model.Chat
+import tedwester.convo.features.chat.model.AssistantSegment
 import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.features.chat.model.MessageAuthor
@@ -370,6 +371,25 @@ class ChatRepository(context: Context) {
                     },
                 )
             }
+            // Text-only segments would just duplicate the stored content, so
+            // only persist segments (and their variants) once a search run
+            // makes the ordering worth keeping.
+            if (message.segments.any { it is AssistantSegment.Search }) {
+                put("segments", segmentsToJson(message.segments))
+            }
+            if (message.segmentVariants.any { variant ->
+                    variant.any { it is AssistantSegment.Search }
+                }
+            ) {
+                put(
+                    "segmentVariants",
+                    JSONArray().apply {
+                        message.segmentVariants.forEach { segments ->
+                            put(segmentsToJson(segments))
+                        }
+                    },
+                )
+            }
             // The active variant index is meaningless without variants, but media
             // generations variant along attachments with no text variants at all — so the
             // index persists whenever either axis has slots, or reopening the chat would
@@ -469,6 +489,10 @@ class ChatRepository(context: Context) {
             webSearchSteps = parseWebSearchSteps(obj.optJSONArray("webSearchSteps")),
             webSearchStepVariants = parseWebSearchStepVariants(
                 obj.optJSONArray("webSearchStepVariants"),
+            ),
+            segments = parseSegments(obj.optJSONArray("segments")),
+            segmentVariants = parseSegmentVariants(
+                obj.optJSONArray("segmentVariants"),
             ),
             stoppedWhileThinking = obj.optBoolean("stoppedWhileThinking", false),
             showVoiceAsTextFirst = obj.optBoolean("showVoiceAsTextFirst", false),
@@ -630,6 +654,49 @@ class ChatRepository(context: Context) {
     private fun parseWebSearchStepVariants(
         array: JSONArray?,
     ): List<List<WebSearchStep>> = parseNestedList(array, ::parseWebSearchSteps)
+
+    private fun segmentsToJson(segments: List<AssistantSegment>): JSONArray =
+        JSONArray().apply {
+            segments.forEach { segment ->
+                put(
+                    JSONObject().apply {
+                        when (segment) {
+                            is AssistantSegment.Text -> {
+                                put("type", "text")
+                                put("text", segment.text)
+                            }
+                            is AssistantSegment.Search -> {
+                                put("type", "search")
+                                put("steps", webSearchStepsToJson(segment.steps))
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
+    private fun parseSegments(array: JSONArray?): List<AssistantSegment> {
+        if (array == null || array.length() == 0) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                when (obj.optString("type")) {
+                    "search" -> add(
+                        AssistantSegment.Search(
+                            parseWebSearchSteps(obj.optJSONArray("steps")),
+                        ),
+                    )
+                    else -> obj.optString("text")
+                        .takeIf { it.isNotBlank() }
+                        ?.let { add(AssistantSegment.Text(it)) }
+                }
+            }
+        }
+    }
+
+    private fun parseSegmentVariants(
+        array: JSONArray?,
+    ): List<List<AssistantSegment>> = parseNestedList(array, ::parseSegments)
 
     private fun parseWebSearchStep(obj: JSONObject): WebSearchStep {
         val citationsArray = obj.optJSONArray("citations")

@@ -43,6 +43,10 @@ data class ChatMessage(
 
     val webSearchStepVariants: List<List<WebSearchStep>> = emptyList(),
 
+    val segments: List<AssistantSegment> = emptyList(),
+
+    val segmentVariants: List<List<AssistantSegment>> = emptyList(),
+
     val expectWebSearch: Boolean = false,
 
     val showVoiceAsTextFirst: Boolean = false,
@@ -166,15 +170,55 @@ data class ChatMessage(
         return thoughtDurationMs
     }
 
-    fun activeWebSearchSteps(): List<WebSearchStep> {
+    fun activeWebSearchSteps(): List<WebSearchStep> = webSearchStepsAt(variantIndex)
+
+    fun webSearchStepsAt(index: Int): List<WebSearchStep> {
         if (isStreaming) return webSearchSteps
         if (webSearchStepVariants.isNotEmpty()) {
-            return webSearchStepVariants.getOrNull(variantIndex)
+            return webSearchStepVariants.getOrNull(index)
                 ?: webSearchStepVariants.lastOrNull()
                 ?: webSearchSteps
         }
         return webSearchSteps
     }
+
+    fun segmentsAt(index: Int): List<AssistantSegment> {
+        if (isStreaming) return segments
+        if (segmentVariants.isNotEmpty()) {
+            return segmentVariants.getOrNull(index)
+                ?: segmentVariants.lastOrNull()
+                ?: segments
+        }
+        return segments
+    }
+
+    fun activeSegments(): List<AssistantSegment> = segmentsAt(variantIndex)
+
+    /**
+     * Segments to render for a variant. Replies saved before segments
+     * existed have no recorded order, so their searches keep the legacy
+     * position ahead of the text; anything streamed with the segment
+     * builder carries its true order.
+     */
+    fun resolvedSegmentsAt(index: Int): List<AssistantSegment> {
+        val recorded = segmentsAt(index)
+        if (recorded.isNotEmpty()) return recorded
+        val steps = webSearchStepsAt(index).filter { step ->
+            step.isSearching || step.query.isNotBlank() || step.citations.isNotEmpty()
+        }
+        val text = bodyTextAt(index)
+        return buildList<AssistantSegment> {
+            if (steps.isNotEmpty()) {
+                add(AssistantSegment.Search(steps))
+            }
+            if (text.isNotBlank()) {
+                add(AssistantSegment.Text(text))
+            }
+        }
+    }
+
+    fun activeResolvedSegments(): List<AssistantSegment> =
+        resolvedSegmentsAt(variantIndex)
 
     fun apiContent(): String {
         val active = variants.getOrNull(variantIndex) ?: content
@@ -216,6 +260,9 @@ internal fun ChatMessage.asStopped(): ChatMessage {
             },
             variantIndex = if (appending) prior.size else 0,
             thinkingStartedAtElapsed = null,
+            // Content was replaced wholesale, so recorded segments no longer
+            // describe it; the resolved fallback rebuilds from the text.
+            segments = emptyList(),
         )
     }
     val text = content.ifBlank { STOPPED_RESPONSE_TEXT }
@@ -228,6 +275,20 @@ internal fun ChatMessage.asStopped(): ChatMessage {
     )
     val finalizedSearch = webSearchSteps.map { it.copy(isSearching = false) }
     val nextSearch = webSearchStepVariants.appendAlignedSearch(variants.size, appending, finalizedSearch)
+    val finalizedBase = segments.withSearchesFinalized()
+    val finalizedSegments = if (
+        finalizedBase.any { it is AssistantSegment.Text && it.text.isNotBlank() } ||
+        text.isBlank()
+    ) {
+        finalizedBase
+    } else {
+        finalizedBase + AssistantSegment.Text(text)
+    }
+    val nextSegments = segmentVariants.appendAlignedSegments(
+        variants.size,
+        appending,
+        finalizedSegments,
+    )
     return copy(
         content = text,
         isStreaming = false,
@@ -237,6 +298,8 @@ internal fun ChatMessage.asStopped(): ChatMessage {
         reasoningVariants = nextReasoning,
         thoughtDurationVariants = nextDurations,
         webSearchStepVariants = nextSearch,
+        segments = finalizedSegments,
+        segmentVariants = nextSegments,
         stoppedWhileThinking = text == STOPPED_RESPONSE_TEXT && reasoning.isNotBlank(),
         thinkingStartedAtElapsed = null,
         webSearchSteps = finalizedSearch,
