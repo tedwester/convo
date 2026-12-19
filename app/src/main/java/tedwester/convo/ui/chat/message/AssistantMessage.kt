@@ -46,6 +46,7 @@ import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.features.chat.model.EMPTY_RESPONSE_TEXT
 import tedwester.convo.features.chat.model.STOPPED_RESPONSE_TEXT
 import tedwester.convo.features.chat.model.allCitations
+import tedwester.convo.features.chat.model.hasVisibleSearch
 import tedwester.convo.features.chat.model.isAssistantStatusContent
 import java.io.File
 
@@ -100,7 +101,12 @@ internal fun AssistantMessage(
     var showSearchResultsModal by remember(message.id, message.variantIndex) {
         mutableStateOf(false)
     }
-    val showSearchResultsPill = searchCitations.isNotEmpty() && responseHasStarted
+    // The segmented body renders each search run's pill in place. This
+    // top pill only remains for replies whose body is hidden entirely
+    // (e.g. generated media), where no segment is rendered either.
+    val showSearchResultsPill = searchCitations.isNotEmpty() &&
+        responseHasStarted &&
+        message.hidesGeneratedBody()
     val pageCount = message.variantSlots
     val useVariantPager = !message.isStreaming && pageCount > 1
     val activeAttachments = message.activeAttachments()
@@ -161,8 +167,10 @@ internal fun AssistantMessage(
                             expectStreamedThinking ||
                             showSearchActivity,
                         collapseWhenResponseStarts = responseHasStarted,
-                        showSearchTimeline = waitingForFirstToken && showSearchActivity,
-                        webSearchSteps = webSearchSteps,
+                        // Searches render in the segmented body at their
+                        // stream position, not inside the thinking pane.
+                        showSearchTimeline = false,
+                        webSearchSteps = emptyList(),
                         onInteraction = onThinkingInteraction,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -209,6 +217,15 @@ internal fun AssistantMessage(
                         VariantBody(
                             message = message,
                             onViewAttachment = onViewAttachment,
+                        )
+                    } else if (showSearchActivity && bodyText.isBlank()) {
+                        // Still waiting on the first text (thinking header
+                        // above), or a finished search-only reply: show the
+                        // search run where it belongs in the stream.
+                        AssistantSegmentedBody(
+                            segments = message.activeResolvedSegments(),
+                            isStreaming = message.isStreaming,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     if (showEmptyFallback) {
@@ -481,8 +498,10 @@ private fun AssistantVariantPage(
     }
     val resolvedShowVoiceAsText = showVoiceAsText ?: savedShowVoiceAsText
     val showVoiceToggle = canToggleVoiceDisplay && !isStatusBody
+    val segments = message.resolvedSegmentsAt(variantIndex)
     val showResponseBody = isStatusBody ||
-        (bodyText.isNotBlank() && !message.hidesGeneratedBodyAt(variantIndex))
+        (bodyText.isNotBlank() && !message.hidesGeneratedBodyAt(variantIndex)) ||
+        (bodyText.isBlank() && segments.hasVisibleSearch())
     val showEmptyFallback = !showResponseBody &&
         !showVoiceToggle &&
         attachments.none {
@@ -494,7 +513,14 @@ private fun AssistantVariantPage(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (showResponseBody) {
-            if (bodyText.isBlank()) {
+            if (segments.isNotEmpty()) {
+                AssistantSegmentedBody(
+                    segments = segments,
+                    isStreaming = false,
+                    onViewAttachment = onViewAttachment,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (bodyText.isBlank()) {
                 AssistantStatusText(
                     text = EMPTY_RESPONSE_TEXT,
                     modifier = Modifier.fillMaxWidth(),
