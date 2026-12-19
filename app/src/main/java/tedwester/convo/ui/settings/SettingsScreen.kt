@@ -670,6 +670,36 @@ fun SettingsScreen(
                         },
                     )
                 }
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 16.dp),
+                    ) {
+                        Text(
+                            text = "Show usage on replies",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "Token count and cost in each reply's action buttons row",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    ConvoToggle(
+                        checked = apiPreferences.showUsageLabel,
+                        onCheckedChange = { enabled ->
+                            onApiPreferencesChanged(
+                                apiPreferences.copy(showUsageLabel = enabled),
+                            )
+                        },
+                    )
+                }
                 }
 
                 SettingsSection(

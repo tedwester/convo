@@ -29,6 +29,7 @@ fun ChatBubble(
     onVoiceAutoPlayStarted: () -> Unit = {},
     onVoicePlaybackFinished: () -> Unit = {},
     onVoicePlaybackPaused: () -> Unit = {},
+    showUsageLabel: Boolean = true,
 ) {
     if (message.author == MessageAuthor.User) {
         UserMessage(
@@ -60,6 +61,7 @@ fun ChatBubble(
             onVoiceAutoPlayStarted = onVoiceAutoPlayStarted,
             onVoicePlaybackFinished = onVoicePlaybackFinished,
             onVoicePlaybackPaused = onVoicePlaybackPaused,
+            showUsageLabel = showUsageLabel,
         )
     }
 }

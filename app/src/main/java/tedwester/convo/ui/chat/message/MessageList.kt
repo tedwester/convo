@@ -58,6 +58,7 @@ fun MessageList(
     onVoicePlaybackFinished: () -> Unit = {},
     onVoicePlaybackPaused: () -> Unit = {},
     onAudioPlaybackStarted: () -> Unit = {},
+    showUsageLabel: Boolean = true,
 ) {
     val autoPlayMessageId = if (suppressAutoPlay ||
         (!autoPlayVoiceReplies && !forceAutoPlayVoiceReplies)
@@ -185,6 +186,7 @@ fun MessageList(
                 onVoiceAutoPlayStarted = { onVoiceAutoPlayStarted(message.id) },
                 onVoicePlaybackFinished = onVoicePlaybackFinished,
                 onVoicePlaybackPaused = onVoicePlaybackPaused,
+                showUsageLabel = showUsageLabel,
                 modifier = Modifier.padding(bottom = ChatBubbleBottomGap),
             )
             }
