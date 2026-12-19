@@ -101,9 +101,6 @@ internal fun AssistantMessage(
     var showSearchResultsModal by remember(message.id, message.variantIndex) {
         mutableStateOf(false)
     }
-    // The segmented body renders each search run's pill in place. This
-    // top pill only remains for replies whose body is hidden entirely
-    // (e.g. generated media), where no segment is rendered either.
     val showSearchResultsPill = searchCitations.isNotEmpty() &&
         responseHasStarted &&
         message.hidesGeneratedBody()
@@ -167,8 +164,6 @@ internal fun AssistantMessage(
                             expectStreamedThinking ||
                             showSearchActivity,
                         collapseWhenResponseStarts = responseHasStarted,
-                        // Searches render in the segmented body at their
-                        // stream position, not inside the thinking pane.
                         showSearchTimeline = false,
                         webSearchSteps = emptyList(),
                         onInteraction = onThinkingInteraction,
@@ -219,9 +214,6 @@ internal fun AssistantMessage(
                             onViewAttachment = onViewAttachment,
                         )
                     } else if (showSearchActivity && bodyText.isBlank()) {
-                        // Still waiting on the first text (thinking header
-                        // above), or a finished search-only reply: show the
-                        // search run where it belongs in the stream.
                         AssistantSegmentedBody(
                             segments = message.activeResolvedSegments(),
                             isStreaming = message.isStreaming,

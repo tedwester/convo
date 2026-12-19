@@ -371,9 +371,6 @@ class ChatRepository(context: Context) {
                     },
                 )
             }
-            // Text-only segments would just duplicate the stored content, so
-            // only persist segments (and their variants) once a search run
-            // makes the ordering worth keeping.
             if (message.segments.any { it is AssistantSegment.Search }) {
                 put("segments", segmentsToJson(message.segments))
             }

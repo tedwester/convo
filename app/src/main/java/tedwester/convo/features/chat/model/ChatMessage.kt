@@ -194,12 +194,6 @@ data class ChatMessage(
 
     fun activeSegments(): List<AssistantSegment> = segmentsAt(variantIndex)
 
-    /**
-     * Segments to render for a variant. Replies saved before segments
-     * existed have no recorded order, so their searches keep the legacy
-     * position ahead of the text; anything streamed with the segment
-     * builder carries its true order.
-     */
     fun resolvedSegmentsAt(index: Int): List<AssistantSegment> {
         val recorded = segmentsAt(index)
         if (recorded.isNotEmpty()) return recorded
@@ -260,8 +254,6 @@ internal fun ChatMessage.asStopped(): ChatMessage {
             },
             variantIndex = if (appending) prior.size else 0,
             thinkingStartedAtElapsed = null,
-            // Content was replaced wholesale, so recorded segments no longer
-            // describe it; the resolved fallback rebuilds from the text.
             segments = emptyList(),
         )
     }
