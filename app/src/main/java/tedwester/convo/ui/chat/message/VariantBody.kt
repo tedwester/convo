@@ -66,14 +66,6 @@ internal fun VariantBody(
     )
 }
 
-/**
- * Renders a reply in stream order: text run, search run, text run. The
- * spaced column is what separates the text after a search from both the
- * search itself and the text before it. While streaming a search segment
- * shows its live timeline; once finished it collapses to the sources pill
- * at that same position (or the timeline when a search returned nothing
- * citable).
- */
 @Composable
 internal fun AssistantSegmentedBody(
     segments: List<AssistantSegment>,

@@ -355,8 +355,6 @@ private fun ChatState.settleInterruptedAssistant(index: Int) {
             statusLabel = null,
             thinkingStartedAtElapsed = null,
             webSearchSteps = existing.webSearchSteps.map { it.copy(isSearching = false) },
-            // The interrupted attempt produced no text, so its segments
-            // (at most a search) don't describe the restored reply.
             segments = emptyList(),
             variantIndex = saved.lastIndex,
         )

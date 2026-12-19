@@ -312,11 +312,6 @@ class ChatCompletionController(
                 maxTokens = request.maxTokens,
                 requestImageOutput = request.model.supportsImageOutput,
             ).collect { delta ->
-                // Keep text and search runs in stream order. A snapshot that
-                // updates the currently open search (e.g. its citations
-                // landing) belongs before any text in the same delta; a
-                // snapshot that starts a new search belongs after text that
-                // preceded it in the same delta.
                 val searchUpdatesOpenSearch =
                     delta.webSearchSteps != null && segmentBuilder.hasOpenSearch
                 if (searchUpdatesOpenSearch) {
@@ -325,11 +320,7 @@ class ChatCompletionController(
                 delta.content?.let { chunk ->
                     // Streaming text fragments ("Hello " + "world") must be
                     // appended verbatim — no extra separators. Only duplicate
-                    // image blocks are filtered out. The one exception is
-                    // text resuming after a search: the model paused
-                    // mid-reply for the tool call, so without a break the
-                    // resumed run would glue straight onto the pre-search
-                    // text ("…word" + "next…").
+                    // image blocks are filtered out.
                     val filtered = AssistantImages.stripDuplicateMarkdownImages(chunk, seenImageUrls)
                     if (filtered.isNotEmpty()) {
                         if (contentBuffer.isEmpty() && filtered.isNotBlank()) {
@@ -569,8 +560,6 @@ class ChatCompletionController(
             } else {
                 Triple(listOf(resolvedContent), listOf(attachments), 0)
             }
-        // Special generations replace the reply wholesale, so any segments
-        // recorded for the previous reply no longer describe it.
         val nextSegments = existing.segmentVariants.appendAlignedSegments(
             priorVariants.size,
             session.appendVariant && slotCount > 0 && priorVariants.isNotEmpty(),
@@ -651,9 +640,6 @@ class ChatCompletionController(
             step.copy(isSearching = false)
         }
         val nextWebSearch = priorWebSearch.appendAlignedSearch(prior.size, appending, finalizedWebSearch)
-        // A substituted final text (empty/stopped/error) never passed
-        // through the builder, so give it a text segment to render after
-        // any search that did run.
         val hasTextSegment = segments.any {
             it is AssistantSegment.Text && it.text.isNotBlank()
         }

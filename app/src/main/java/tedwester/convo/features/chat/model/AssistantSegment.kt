@@ -1,13 +1,5 @@
 package tedwester.convo.features.chat.model
 
-/**
- * One ordered piece of an assistant reply. A reply that talks, searches, then
- * talks again is stored as Text, Search, Text so the UI can render the search
- * between the two text runs instead of hoisting it above the whole reply.
- * The plain [ChatMessage.content] string stays authoritative for copying and
- * for the API history; segment texts are the same runs without the separator
- * inserted at search boundaries.
- */
 sealed interface AssistantSegment {
     data class Text(val text: String) : AssistantSegment
 
@@ -31,13 +23,6 @@ internal fun List<AssistantSegment>.hasVisibleSearch(): Boolean =
         }
     }
 
-/**
- * Folds a streamed reply into ordered segments as deltas arrive. Search
- * snapshots from the parser are cumulative for the whole reply, so each
- * search round takes the steps beyond those already sealed into earlier
- * search segments, and a round stays open (updatable in place) until the
- * next text run seals it.
- */
 internal class AssistantSegmentBuilder {
     private val finished = mutableListOf<AssistantSegment>()
     private val openText = StringBuilder()
@@ -92,9 +77,6 @@ internal class AssistantSegmentBuilder {
         openText.setLength(0)
     }
 
-    // A citation can land after its search round was sealed by following
-    // text. Patch the sealed segment in place rather than starting a new
-    // round at the wrong position.
     private fun refreshSealedSearch(allSteps: List<WebSearchStep>) {
         val index = finished.indexOfLast { it is AssistantSegment.Search }
         if (index < 0) return
