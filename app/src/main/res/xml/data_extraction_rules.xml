@@ -2,8 +2,12 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="convo_secure_prefs.xml" />
+        <exclude domain="file" path="chats" />
+        <exclude domain="file" path="attachments" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="convo_secure_prefs.xml" />
+        <exclude domain="file" path="chats" />
+        <exclude domain="file" path="attachments" />
     </device-transfer>
 </data-extraction-rules>

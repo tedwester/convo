@@ -12,6 +12,7 @@ import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.features.chat.model.MessageAuthor
 import tedwester.convo.features.chat.model.Project
+import tedwester.convo.core.io.AtomicFiles
 import tedwester.convo.features.chat.model.WebSearchCitation
 import tedwester.convo.features.chat.model.WebSearchStep
 import java.io.File
@@ -35,38 +36,35 @@ class ChatRepository(context: Context) {
 
     @Synchronized
     fun listChats(): List<Chat> {
-        if (!indexFile.exists()) return emptyList()
-        return runCatching {
-            val array = JSONArray(indexFile.readText())
-            buildList {
-                for (i in 0 until array.length()) {
-                    add(chatFromJson(array.getJSONObject(i)))
-                }
-            }.sortedWith(
-                compareByDescending<Chat> { it.pinned }
-                    .thenByDescending { it.updatedAt },
-            )
-        }.getOrElse { e ->
-            Log.w(TAG, "Failed to read chat index", e)
-            emptyList()
+        readChatList(indexFile)?.let { return sortChats(it) }
+        readChatList(indexBackup)?.let { recovered ->
+            Log.w(TAG, "Chat index was unreadable; restored the previous copy")
+            writeJson(indexFile, indexBackup.readText())
+            return sortChats(recovered)
         }
+        if (!indexFile.exists() && !hasMessageFiles()) return emptyList()
+        val rebuilt = rebuildIndexFromMessageFiles()
+        if (rebuilt.isNotEmpty()) {
+            Log.w(TAG, "Rebuilt chat index from ${rebuilt.size} conversations")
+            writeIndex(rebuilt)
+        }
+        return sortChats(rebuilt)
     }
 
     @Synchronized
     fun loadMessages(chatId: String): List<ChatMessage> {
         val file = messageFile(chatId)
-        if (!file.exists()) return emptyList()
-        return runCatching {
-            val array = JSONArray(file.readText())
-            buildList {
-                for (i in 0 until array.length()) {
-                    add(messageFromJson(array.getJSONObject(i)))
-                }
-            }
-        }.getOrElse { e ->
-            Log.w(TAG, "Failed to read messages for $chatId", e)
-            emptyList()
+        readMessages(file)?.let { return it }
+        val backup = messageBackup(chatId)
+        readMessages(backup)?.let { recovered ->
+            Log.w(TAG, "Messages for $chatId were unreadable; restored the previous copy")
+            writeJson(file, backup.readText())
+            return recovered
         }
+        if (file.exists()) {
+            Log.w(TAG, "Failed to read messages for $chatId")
+        }
+        return emptyList()
     }
 
     @Synchronized
@@ -142,6 +140,7 @@ class ChatRepository(context: Context) {
         val chats = listChats().filterNot { it.id == chatId }
         writeIndex(chats)
         messageFile(chatId).delete()
+        messageBackup(chatId).delete()
         if (getActiveChatId() == chatId) {
             setActiveChatId(chats.firstOrNull()?.id)
         }
@@ -186,7 +185,10 @@ class ChatRepository(context: Context) {
         if (chatIds.isEmpty()) return
         val chats = listChats().filterNot { it.id in chatIds }
         writeIndex(chats)
-        chatIds.forEach { messageFile(it).delete() }
+        chatIds.forEach { id ->
+            messageFile(id).delete()
+            messageBackup(id).delete()
+        }
         if (getActiveChatId() in chatIds) {
             setActiveChatId(chats.firstOrNull()?.id)
         }
@@ -232,18 +234,16 @@ class ChatRepository(context: Context) {
 
     @Synchronized
     fun listProjects(): List<Project> {
-        if (!projectsFile.exists()) return emptyList()
-        return runCatching {
-            val array = JSONArray(projectsFile.readText())
-            buildList {
-                for (i in 0 until array.length()) {
-                    add(projectFromJson(array.getJSONObject(i)))
-                }
-            }.sortedBy { it.createdAt }
-        }.getOrElse { e ->
-            Log.w(TAG, "Failed to read projects", e)
-            emptyList()
+        readProjects(projectsFile)?.let { return it.sortedBy { project -> project.createdAt } }
+        readProjects(projectsBackup)?.let { recovered ->
+            Log.w(TAG, "Projects file was unreadable; restored the previous copy")
+            writeJson(projectsFile, projectsBackup.readText())
+            return recovered.sortedBy { project -> project.createdAt }
         }
+        if (projectsFile.exists()) {
+            Log.w(TAG, "Failed to read projects")
+        }
+        return emptyList()
     }
 
     @Synchronized
@@ -300,13 +300,13 @@ class ChatRepository(context: Context) {
     private fun writeIndex(chats: List<Chat>) {
         val array = JSONArray()
         chats.forEach { array.put(chatToJson(it)) }
-        indexFile.writeText(array.toString())
+        writeReplacing(indexFile, indexBackup, array.toString())
     }
 
     private fun writeProjects(projects: List<Project>) {
         val array = JSONArray()
         projects.forEach { array.put(projectToJson(it)) }
-        projectsFile.writeText(array.toString())
+        writeReplacing(projectsFile, projectsBackup, array.toString())
     }
 
     private fun writeMessages(chatId: String, messages: List<ChatMessage>) {
@@ -314,8 +314,96 @@ class ChatRepository(context: Context) {
         messages.forEach { message ->
             array.put(messageToJson(message))
         }
-        messageFile(chatId).writeText(array.toString())
+        writeReplacing(messageFile(chatId), messageBackup(chatId), array.toString())
     }
+
+    private fun writeReplacing(target: File, backup: File, contents: String) {
+        if (target.exists() && target.length() > 0L) {
+            runCatching { AtomicFiles.writeText(backup, target.readText()) }
+        }
+        writeJson(target, contents)
+    }
+
+    private fun writeJson(target: File, contents: String) {
+        AtomicFiles.writeText(target, contents)
+    }
+
+    private fun readChatList(file: File): List<Chat>? {
+        val array = readJsonArray(file) ?: return null
+        return runCatching {
+            buildList {
+                for (i in 0 until array.length()) {
+                    add(chatFromJson(array.getJSONObject(i)))
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun readProjects(file: File): List<Project>? {
+        val array = readJsonArray(file) ?: return null
+        return runCatching {
+            buildList {
+                for (i in 0 until array.length()) {
+                    add(projectFromJson(array.getJSONObject(i)))
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun readMessages(file: File): List<ChatMessage>? {
+        val array = readJsonArray(file) ?: return null
+        return runCatching {
+            buildList {
+                for (i in 0 until array.length()) {
+                    add(messageFromJson(array.getJSONObject(i)))
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun readJsonArray(file: File): JSONArray? {
+        if (!file.exists() || file.length() == 0L) return null
+        return runCatching { JSONArray(file.readText()) }.getOrNull()
+    }
+
+    private fun hasMessageFiles(): Boolean =
+        root.listFiles().orEmpty().any { isMessageFile(it) }
+
+    private fun rebuildIndexFromMessageFiles(): List<Chat> {
+        val now = System.currentTimeMillis()
+        return root.listFiles().orEmpty()
+            .filter { isMessageFile(it) }
+            .map { file ->
+                val id = file.name.removeSuffix(".json")
+                val messages = readMessages(file).orEmpty()
+                Chat(
+                    id = id,
+                    title = deriveTitle(messages) ?: "New chat",
+                    createdAt = messages.minOfOrNull { it.timestamp } ?: now,
+                    updatedAt = messages.maxOfOrNull { it.timestamp } ?: file.lastModified(),
+                    preview = messages.lastOrNull()?.content?.take(96).orEmpty(),
+                )
+            }
+    }
+
+    private fun isMessageFile(file: File): Boolean {
+        if (!file.isFile || !file.name.endsWith(".json")) return false
+        return file.name !in RESERVED_JSON
+    }
+
+    private fun sortChats(chats: List<Chat>): List<Chat> =
+        chats.sortedWith(
+            compareByDescending<Chat> { it.pinned }
+                .thenByDescending { it.updatedAt },
+        )
+
+    private val indexBackup: File
+        get() = File(root, "index.json.bak")
+
+    private val projectsBackup: File
+        get() = File(root, "projects.json.bak")
+
+    private fun messageBackup(chatId: String): File = File(root, "$chatId.json.bak")
 
     private fun messageToJson(message: ChatMessage): JSONObject =
         JSONObject().apply {
@@ -818,5 +906,6 @@ class ChatRepository(context: Context) {
     private companion object {
         const val PREFS = "convo_chat_meta"
         const val KEY_ACTIVE = "active_chat_id"
+        val RESERVED_JSON = setOf("index.json", "projects.json")
     }
 }

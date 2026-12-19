@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import tedwester.convo.core.security.AppLockManager
 
@@ -62,13 +63,17 @@ fun AppLockGate(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
+        // Keep ChatState composed so an in-flight reply and the open chat survive
+        // the lock. Hide the tree visually and from TalkBack while locked;
+        // FLAG_SECURE covers screenshots and the recents preview.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = chatAlpha
-                    translationY = chatTranslationY
-                },
+                    alpha = if (locked) 0f else chatAlpha
+                    translationY = if (locked) 0f else chatTranslationY
+                }
+                .then(if (locked) Modifier.clearAndSetSemantics { } else Modifier),
         ) {
             content()
         }

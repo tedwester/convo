@@ -236,7 +236,7 @@ class ChatCompletionController(
         }
     }
 
-    fun stop(chatId: String) {
+    fun stop(chatId: String): Boolean {
         val session = sessions[chatId]
         if (session != null) {
             session.userStopped = true
@@ -246,7 +246,7 @@ class ChatCompletionController(
         if (session == null) {
             clearRunningStatus(chatId)
             refreshForegroundService()
-            return
+            return false
         }
         scope.launch {
             sessionMutex.withLock {
@@ -259,6 +259,7 @@ class ChatCompletionController(
                 onCompleted(session, success = true)
             }
         }
+        return true
     }
 
     fun cancelSilent(chatId: String) {

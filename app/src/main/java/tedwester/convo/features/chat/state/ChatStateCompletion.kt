@@ -1,5 +1,7 @@
 package tedwester.convo.features.chat.state
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
@@ -9,10 +11,12 @@ import tedwester.convo.core.network.model.FilePayload
 import tedwester.convo.core.network.model.OpenRouterModel
 import tedwester.convo.core.network.model.ProviderPreferences
 import tedwester.convo.core.network.model.ReasoningRequest
+import tedwester.convo.features.chat.data.AttachmentLimits
 import tedwester.convo.features.chat.data.CompletionRequest
 import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.features.chat.model.MessageAuthor
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 internal fun ChatState.withSystemMessage(
@@ -116,21 +120,71 @@ internal fun ChatState.apiPromptForUserMessage(
 internal fun ChatState.encodeImageDataUrl(attachment: ChatAttachment): String? {
     val file = File(attachment.path)
     if (!file.exists() || !file.isFile) return null
-    val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
-    if (bytes.isEmpty()) return null
-    val mime = attachment.mimeType?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
-    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-    return "data:$mime;base64,$b64"
+    if (file.length() <= 0L || file.length() > AttachmentLimits.MAX_IMAGE_BYTES) return null
+    val prepared = prepareImageBytes(file, attachment.mimeType) ?: return null
+    val b64 = Base64.encodeToString(prepared.bytes, Base64.NO_WRAP)
+    return "data:${prepared.mime};base64,$b64"
 }
 
 internal fun ChatState.encodeVideoDataUrl(attachment: ChatAttachment): String? {
     val file = File(attachment.path)
     if (!file.exists() || !file.isFile) return null
+    if (file.length() <= 0L || file.length() > AttachmentLimits.MAX_VIDEO_BYTES) return null
     val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
     if (bytes.isEmpty()) return null
     val mime = attachment.mimeType?.takeIf { it.startsWith("video/") } ?: "video/mp4"
     val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
     return "data:$mime;base64,$b64"
+}
+
+private data class PreparedImage(val bytes: ByteArray, val mime: String)
+
+private fun prepareImageBytes(file: File, mimeType: String?): PreparedImage? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    val longest = maxOf(bounds.outWidth, bounds.outHeight)
+    val storedMime = mimeType?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
+    val canSendStored = file.length() <= AttachmentLimits.IMAGE_ENCODE_AS_STORED_BYTES &&
+        (longest <= 0 || longest <= AttachmentLimits.MAX_IMAGE_EDGE_PX)
+    if (canSendStored) {
+        val bytes = runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return PreparedImage(bytes, storedMime)
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        if (file.length() > AttachmentLimits.IMAGE_ENCODE_AS_STORED_BYTES) return null
+        val bytes = runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return PreparedImage(bytes, storedMime)
+    }
+    var sample = 1
+    while (
+        bounds.outWidth / sample > AttachmentLimits.MAX_IMAGE_EDGE_PX ||
+        bounds.outHeight / sample > AttachmentLimits.MAX_IMAGE_EDGE_PX
+    ) {
+        sample *= 2
+    }
+    val decoded = BitmapFactory.decodeFile(
+        file.path,
+        BitmapFactory.Options().apply { inSampleSize = sample },
+    ) ?: return null
+    val scaled = scaleToMaxEdge(decoded, AttachmentLimits.MAX_IMAGE_EDGE_PX)
+    val stream = ByteArrayOutputStream()
+    val compressed = scaled.compress(Bitmap.CompressFormat.JPEG, 85, stream)
+    if (scaled !== decoded) scaled.recycle()
+    decoded.recycle()
+    if (!compressed) return null
+    val bytes = stream.toByteArray().takeIf { it.isNotEmpty() } ?: return null
+    return PreparedImage(bytes, "image/jpeg")
+}
+
+private fun scaleToMaxEdge(bitmap: Bitmap, maxEdge: Int): Bitmap {
+    val longest = maxOf(bitmap.width, bitmap.height)
+    if (longest <= maxEdge) return bitmap
+    val scale = maxEdge.toFloat() / longest.toFloat()
+    val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+    val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+    return Bitmap.createScaledBitmap(bitmap, width, height, true)
 }
 
 private const val MaxFilePartBytes = 10 * 1024 * 1024
