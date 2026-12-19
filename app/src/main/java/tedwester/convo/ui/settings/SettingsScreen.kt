@@ -685,7 +685,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = "Token count and cost in each reply's action buttons row",
+                            text = "Token count and cost under each reply's action bar",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                             modifier = Modifier.padding(top = 4.dp),
