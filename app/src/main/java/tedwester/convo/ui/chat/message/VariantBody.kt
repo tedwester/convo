@@ -9,9 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import tedwester.convo.core.network.model.ChatUsage
 import tedwester.convo.features.chat.model.AssistantSegment
 import tedwester.convo.features.chat.model.ChatAttachment
@@ -134,12 +132,8 @@ private fun SearchSegmentBody(
     }
 }
 
-@Composable
-internal fun UsageLabel(
-    usage: ChatUsage?,
-    modifier: Modifier = Modifier,
-) {
-    if (usage == null) return
+internal fun formatUsageSummary(usage: ChatUsage?): String? {
+    if (usage == null) return null
     val parts = buildList {
         val total = usage.totalTokens
             ?: listOfNotNull(usage.promptTokens, usage.completionTokens)
@@ -154,17 +148,7 @@ internal fun UsageLabel(
         }
         usage.costUsd?.takeIf { it > 0.0 }?.let { add("$" + "%.4f".format(it)) }
     }
-    if (parts.isEmpty()) return
-    androidx.compose.material3.Text(
-        text = parts.joinToString(" · "),
-        style = TextStyle(
-            fontFamily = tedwester.convo.ui.theme.AssistantSerifFamily,
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
-            color = StatusLabelGrey,
-        ),
-        modifier = modifier.fillMaxWidth(),
-    )
+    return parts.joinToString(" · ").takeIf { it.isNotBlank() }
 }
 
 private fun formatTokenCount(value: Int): String =

@@ -66,6 +66,7 @@ internal fun AssistantMessage(
     onVoiceAutoPlayStarted: () -> Unit = {},
     onVoicePlaybackFinished: () -> Unit = {},
     onVoicePlaybackPaused: () -> Unit = {},
+    showUsageLabel: Boolean = true,
 ) {
     val reasoning = message.activeReasoning()
     val webSearchSteps = message.activeWebSearchSteps()
@@ -225,9 +226,6 @@ internal fun AssistantMessage(
                             text = bodyText.ifBlank { EMPTY_RESPONSE_TEXT },
                         )
                     }
-                    if (!message.isStreaming) {
-                        UsageLabel(usage = message.activeUsage())
-                    }
                     audioAttachment?.takeIf { showVoiceToggle }?.let { attachment ->
                         VoiceReplyDisplayToggle(
                             showAsText = showVoiceAsText,
@@ -278,6 +276,7 @@ internal fun AssistantMessage(
                 } else {
                     null
                 },
+                showUsageLabel = showUsageLabel,
             )
         }
     }
@@ -398,6 +397,7 @@ internal fun AssistantMessageActions(
     actionsEnabled: Boolean = true,
     showVoiceAsText: Boolean = false,
     onToggleVoiceDisplay: (() -> Unit)? = null,
+    showUsageLabel: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -465,6 +465,8 @@ internal fun AssistantMessageActions(
         showVoiceAsText = showVoiceAsText,
         onToggleVoiceDisplay = onToggleVoiceDisplay,
         onVariantChange = onVariantSwipe,
+        usage = message.activeUsage(),
+        showUsageLabel = showUsageLabel && !message.isStreaming,
         modifier = modifier,
     )
 }
@@ -527,7 +529,6 @@ private fun AssistantVariantPage(
                     onViewAttachment = onViewAttachment,
                 )
             }
-            UsageLabel(usage = message.usageAt(variantIndex))
         }
         if (showEmptyFallback) {
             AssistantStatusText(

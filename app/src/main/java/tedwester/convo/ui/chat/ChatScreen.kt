@@ -63,6 +63,7 @@ fun ChatScreen(
     onSearchPreferencesChanged: (SearchPreferences) -> Unit = {},
     composerPreferences: ComposerPreferences = ComposerPreferences(),
     onComposerPreferencesChanged: (ComposerPreferences) -> Unit = {},
+    showUsageLabel: Boolean = true,
     onLockApp: () -> Unit = {},
     quickSettingsConfig: QuickSettingsConfig = QuickSettingsConfig(),
     onQuickSettingsChanged: (QuickSettingsConfig) -> Unit = {},
@@ -218,6 +219,7 @@ fun ChatScreen(
                     isSurfaceActive = conversationActive,
                     voicePreferences = voicePreferences,
                     composerPreferences = composerPreferences,
+                    showUsageLabel = showUsageLabel,
                     onOpenMenu = {
                         dismissKeyboardAndFocus()
                         showChatList = true

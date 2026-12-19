@@ -91,6 +91,7 @@ fun AppShell(
                 composerPrefs = next
                 composerPreferencesStore.save(next)
             },
+            showUsageLabel = apiPrefs.showUsageLabel,
             onLockApp = onLockApp,
             quickSettingsConfig = quickSettingsConfig,
             onQuickSettingsChanged = { next ->

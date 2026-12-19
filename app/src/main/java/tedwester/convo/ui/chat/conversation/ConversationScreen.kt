@@ -67,6 +67,7 @@ fun ConversationScreen(
     onOpenMenu: () -> Unit,
     voicePreferences: VoicePreferences = VoicePreferences(),
     composerPreferences: ComposerPreferences = ComposerPreferences(),
+    showUsageLabel: Boolean = true,
 ) {
     val bgColor = MaterialTheme.colorScheme.background
     val context = LocalContext.current
@@ -381,6 +382,7 @@ fun ConversationScreen(
                         onAudioPlaybackStarted = {
                             if (isLiveSession) voiceRecording.pauseListening()
                         },
+                        showUsageLabel = showUsageLabel,
                         contentPadding = PaddingValues(
                             start = 18.dp,
                             end = 18.dp,

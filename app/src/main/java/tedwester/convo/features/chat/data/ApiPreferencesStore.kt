@@ -14,6 +14,8 @@ data class ApiPreferences(
     val providerZdr: Boolean = false,
 
     val providerDenyDataCollection: Boolean = false,
+
+    val showUsageLabel: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_REQUEST_TIMEOUT_MINUTES = 5
@@ -42,6 +44,7 @@ class ApiPreferencesStore(context: Context) {
             ?.takeIf { it in PROVIDER_SORTS },
         providerZdr = prefs.getBoolean(KEY_PROVIDER_ZDR, false),
         providerDenyDataCollection = prefs.getBoolean(KEY_PROVIDER_DENY_DATA, false),
+        showUsageLabel = prefs.getBoolean(KEY_SHOW_USAGE, true),
     )
 
     fun save(value: ApiPreferences) {
@@ -60,6 +63,7 @@ class ApiPreferencesStore(context: Context) {
             )
             .putBoolean(KEY_PROVIDER_ZDR, value.providerZdr)
             .putBoolean(KEY_PROVIDER_DENY_DATA, value.providerDenyDataCollection)
+            .putBoolean(KEY_SHOW_USAGE, value.showUsageLabel)
             .apply()
     }
 
@@ -70,6 +74,7 @@ class ApiPreferencesStore(context: Context) {
         const val KEY_PROVIDER_SORT = "provider_sort"
         const val KEY_PROVIDER_ZDR = "provider_zdr"
         const val KEY_PROVIDER_DENY_DATA = "provider_deny_data_collection"
+        const val KEY_SHOW_USAGE = "show_usage_label"
         val PROVIDER_SORTS = setOf("price", "throughput", "latency")
     }
 }

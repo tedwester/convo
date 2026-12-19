@@ -15,6 +15,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import tedwester.convo.core.network.model.ChatUsage
 import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.ui.components.CopyButton
 import tedwester.convo.ui.icons.ConvoIcons
@@ -33,6 +34,8 @@ internal fun AssistantResponseControls(
     showVoiceAsText: Boolean = false,
     onToggleVoiceDisplay: (() -> Unit)? = null,
     onVariantChange: (delta: Int) -> Unit = {},
+    usage: ChatUsage? = null,
+    showUsageLabel: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -95,15 +98,34 @@ internal fun AssistantResponseControls(
                 )
             }
         }
-        if (message.variantCount > 1) {
-            VariantStepperRow(
-                message = message,
-                actionsEnabled = responseActionsEnabled,
-                onVariantChange = onVariantChange,
-                prevDescription = "Previous response",
-                nextDescription = "Next response",
-                counterColor = muted,
-            )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showUsageLabel) {
+                formatUsageSummary(usage)?.let { summary ->
+                    Text(
+                        text = summary,
+                        style = TextStyle(
+                            fontFamily = AssistantSerifFamily,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            color = muted,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (message.variantCount > 1) {
+                VariantStepperRow(
+                    message = message,
+                    actionsEnabled = responseActionsEnabled,
+                    onVariantChange = onVariantChange,
+                    prevDescription = "Previous response",
+                    nextDescription = "Next response",
+                    counterColor = muted,
+                )
+            }
         }
     }
 }
