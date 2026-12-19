@@ -10,6 +10,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import tedwester.convo.core.network.OpenRouterApi
 import tedwester.convo.core.network.model.OpenRouterModel
@@ -143,6 +145,11 @@ class ChatState(
 
     internal var activeCompletionSessionId: Long = 0L
 
+    /** True from the tap that starts a send until that send has created the chat. */
+    internal var sendQueued = false
+
+    private val chatCreateMutex = Mutex()
+
     /** Chats with a title call in flight, so rapid completions never stack them up. */
     internal val titlingChatIds = Collections.synchronizedSet(mutableSetOf<String>())
 
@@ -227,6 +234,7 @@ class ChatState(
                     currentId = update.messages.maxOfOrNull { it.id } ?: currentId
                     isRunning = update.isRunning
                     if (!update.isRunning) {
+                        activeCompletionSessionId = 0L
                         refreshChatList()
                         maybeGenerateTitle()
                     }
@@ -248,20 +256,22 @@ class ChatState(
     }
 
     internal suspend fun ensureCurrentChat() {
-        if (currentChatId != null) return
-        val created = withContext(Dispatchers.IO) {
-            repository.createChat(
-                modelId = selectedModel?.id,
-                modelName = selectedModel?.name,
-                systemMessage = systemMessage,
-            )
+        chatCreateMutex.withLock {
+            if (currentChatId != null) return
+            val created = withContext(Dispatchers.IO) {
+                repository.createChat(
+                    modelId = selectedModel?.id,
+                    modelName = selectedModel?.name,
+                    systemMessage = systemMessage,
+                )
+            }
+            currentChatId = created.id
+            currentTitle = created.title
+            completions.viewingChatId = created.id
+            chatModelFilterStore.save(created.id, modelSelectorFilters)
+            chatModelFilterStore.saveUiState(created.id, modelSelectorUiState)
+            chats = withContext(Dispatchers.IO) { repository.listChats() }
         }
-        currentChatId = created.id
-        currentTitle = created.title
-        completions.viewingChatId = created.id
-        chatModelFilterStore.save(created.id, modelSelectorFilters)
-        chatModelFilterStore.saveUiState(created.id, modelSelectorUiState)
-        chats = withContext(Dispatchers.IO) { repository.listChats() }
     }
 
     internal fun clearCurrentChat() {

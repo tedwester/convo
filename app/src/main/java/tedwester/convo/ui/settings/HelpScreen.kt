@@ -58,7 +58,7 @@ fun HelpScreen(
                 body = """
                     Convo is a chat client for OpenRouter. You need an OpenRouter API key to use it — create one at openrouter.ai/keys and paste it during onboarding or in Settings.
 
-                    Your key is stored encrypted on this device. Convo sends your messages and attachments to OpenRouter, which routes them to the AI model you choose. Usage is billed through your OpenRouter account.
+                    Your key is stored encrypted on this device. Chats and attachments stay in the app's private storage and are left out of Android backup and device transfer. Convo sends your messages and attachments to OpenRouter, which routes them to the AI model you choose. Usage is billed through your OpenRouter account.
                 """.trimIndent(),
             )
 
@@ -200,7 +200,7 @@ fun HelpScreen(
             HelpSection(
                 title = "App lock and notifications",
                 body = """
-                    With biometric lock enabled, leaving Convo locks it until you authenticate. You can also lock immediately from a quick-settings shortcut.
+                    With biometric lock enabled, leaving Convo locks it until you authenticate. While lock is on, screenshots are blocked and the recent-apps preview does not show chat content. You can also lock immediately from a quick-settings shortcut.
 
                     Notifications alert you when a reply finishes while you are in another chat or outside the app. Tapping a notification opens that chat. Reply-in-notification may require the notification permission on Android 13+.
                 """.trimIndent(),
@@ -222,7 +222,7 @@ fun HelpScreen(
 
                     Timeout errors mean the model did not finish within your request timeout — try a longer limit or a faster model.
 
-                    For billing questions, use openrouter.ai and your key's usage logs. Convo does not store conversation data in the cloud; chats are saved locally on your device.
+                    For billing questions, use openrouter.ai and your key's usage logs. Convo does not store conversation data in the cloud; chats are saved locally on your device and excluded from Android backup.
                 """.trimIndent(),
             )
 

@@ -57,7 +57,7 @@ See [CONTRIBUTING](CONTRIBUTING.md) for workflow notes (branching, betas, releas
 
 ## Privacy
 
-- Chats are stored locally in the app's private storage
+- Chats and attachments stay in the app's private storage and are excluded from Android backup and device transfer
 - Your OpenRouter API key is encrypted on-device and excluded from Android backup
 - Network requests go to OpenRouter using your key — review their [privacy policy](https://openrouter.ai/privacy) for API usage
 

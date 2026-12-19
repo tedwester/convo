@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="sharedpref" path="convo_secure_prefs.xml" />
+    <exclude domain="file" path="chats" />
+    <exclude domain="file" path="attachments" />
 </full-backup-content>

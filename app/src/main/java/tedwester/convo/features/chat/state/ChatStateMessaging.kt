@@ -24,6 +24,7 @@ import tedwester.convo.features.chat.model.withActiveVariantFields
 import java.io.File
 
 internal fun ChatState.sendImpl() {
+    if (isRunning || sendQueued) return
     if (selectedModel == null) return
     val editingId = editingMessageId
     if (editingId != null) {
@@ -44,32 +45,43 @@ internal fun ChatState.sendImpl() {
     val attachments = pendingAttachments.toList()
     if (text.isEmpty() && attachments.isEmpty()) return
 
+    // Clear the composer before the async chat create so a second tap cannot
+    // read the same draft and launch another send.
+    input = ""
+    clearPendingAttachments()
+    sendQueued = true
+
     scope.launch {
-        ensureCurrentChat()
+        try {
+            ensureCurrentChat()
 
-        val files = attachments.filterNot { it.isImage }
-        val fileNote = if (files.isNotEmpty()) {
-            files.joinToString(separator = "\n") { "📎 ${it.displayName}" }
-        } else {
-            ""
+            val files = attachments.filterNot { it.isImage }
+            val fileNote = if (files.isNotEmpty()) {
+                files.joinToString(separator = "\n") { "📎 ${it.displayName}" }
+            } else {
+                ""
+            }
+            val displayContent = listOf(text, fileNote)
+                .filter { it.isNotBlank() }
+                .joinToString(separator = "\n")
+
+            messages += ChatMessage(
+                id = ++currentId,
+                author = MessageAuthor.User,
+                content = displayContent,
+                timestamp = System.currentTimeMillis(),
+                attachments = attachments,
+            )
+            lastSentUserMessageId = currentId
+            lastSentChatId = currentChatId
+            persist()
+            // Chat replies start in a later coroutine, so mark running now.
+            // Warning paths clear the flag if no completion starts.
+            isRunning = true
+            startReplyForLatestUserMessage()
+        } finally {
+            sendQueued = false
         }
-        val displayContent = listOf(text, fileNote)
-            .filter { it.isNotBlank() }
-            .joinToString(separator = "\n")
-
-        messages += ChatMessage(
-            id = ++currentId,
-            author = MessageAuthor.User,
-            content = displayContent,
-            timestamp = System.currentTimeMillis(),
-            attachments = attachments,
-        )
-        lastSentUserMessageId = currentId
-        lastSentChatId = currentChatId
-        input = ""
-        clearPendingAttachments()
-        persist()
-        startReplyForLatestUserMessage()
     }
 }
 
@@ -202,11 +214,26 @@ internal suspend fun ChatState.sendVoiceImpl(
     format: String,
     transcript: String?,
 ) {
+    if (isRunning || sendQueued) return
     val model = selectedModel ?: return
     if (audioBytes.isEmpty()) return
     val spoken = transcript?.trim().orEmpty()
     if (spoken.isBlank()) return
 
+    sendQueued = true
+    try {
+        sendVoiceBody(audioBytes, format, spoken, model)
+    } finally {
+        sendQueued = false
+    }
+}
+
+private suspend fun ChatState.sendVoiceBody(
+    audioBytes: ByteArray,
+    format: String,
+    spoken: String,
+    model: OpenRouterModel,
+) {
     ensureCurrentChat()
 
     messages += ChatMessage(
@@ -281,9 +308,23 @@ private suspend fun ChatState.sendTranscriptionVoiceBody(
     audioBytes: ByteArray,
     format: String,
 ) {
+    if (isRunning || sendQueued) return
     val model = selectedModel ?: return
     if (!model.usesTranscriptionComposer || audioBytes.isEmpty()) return
 
+    sendQueued = true
+    try {
+        sendTranscriptionVoiceQueued(audioBytes, format, model)
+    } finally {
+        sendQueued = false
+    }
+}
+
+private suspend fun ChatState.sendTranscriptionVoiceQueued(
+    audioBytes: ByteArray,
+    format: String,
+    model: OpenRouterModel,
+) {
     ensureCurrentChat()
 
     val attachment = withContext(Dispatchers.IO) {
@@ -371,10 +412,16 @@ internal fun ChatState.stopImpl() {
     if (index >= 0) {
         messages[index] = messages[index].asStopped()
     }
-    activeCompletionSessionId = 0L
-    currentChatId?.let { completions.stop(it) }
     isRunning = false
-    persist()
+    val chatId = currentChatId
+    val handedOff = chatId != null && completions.stop(chatId)
+    // The controller writes the stopped snapshot and emits the final update.
+    // Clearing the session id here would drop that update, and a local persist
+    // would race the controller's write.
+    if (!handedOff) {
+        activeCompletionSessionId = 0L
+        persist()
+    }
 }
 
 internal fun ChatState.saveTailToVariantContinuation(assistantIndex: Int) {
@@ -647,6 +694,7 @@ internal fun ChatState.appendUnsupportedModelWarning(model: OpenRouterModel, rea
         content = "⚠ ${model.name} $reason",
         timestamp = System.currentTimeMillis(),
     )
+    isRunning = false
     persist()
 }
 
@@ -670,6 +718,7 @@ internal fun ChatState.rejectUnsupportedInputs(
         content = content,
         timestamp = System.currentTimeMillis(),
     )
+    isRunning = false
     persist()
     return true
 }

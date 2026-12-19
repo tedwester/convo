@@ -1,6 +1,7 @@
 package tedwester.convo.ui.chat.conversation
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tedwester.convo.features.chat.ChatState
+import tedwester.convo.features.chat.data.AttachmentIngest
+import tedwester.convo.features.chat.data.AttachmentLimits
 import tedwester.convo.features.chat.data.AttachmentStore
 import tedwester.convo.features.chat.data.MediaPreferencesStore
 import tedwester.convo.ui.chat.message.saveMediaAttachmentsToGallery
@@ -33,9 +36,24 @@ internal fun rememberConversationAttachmentLaunchers(
 
     fun ingestUri(uri: Uri) {
         attachScope.launch {
-            val attachment = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 AttachmentStore.ingest(context, uri)
-            } ?: return@launch
+            }
+            val attachment = when (result) {
+                is AttachmentIngest.Ready -> result.attachment
+                is AttachmentIngest.TooLarge -> {
+                    Toast.makeText(
+                        context,
+                        AttachmentLimits.tooLargeMessage(result.limitBytes),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@launch
+                }
+                AttachmentIngest.Failed -> {
+                    Toast.makeText(context, "Couldn’t attach that file", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+            }
             chatState.addAttachment(attachment)
             onAttachmentIngested()
         }
@@ -67,7 +85,7 @@ internal fun rememberConversationAttachmentLaunchers(
         val file = pendingCameraFile.removeFirstOrNull()
         if (success && file != null && file.exists()) {
             attachScope.launch {
-                val attachment = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     AttachmentStore.ingestFile(
                         context = context,
                         file = file,
@@ -75,7 +93,22 @@ internal fun rememberConversationAttachmentLaunchers(
                         displayName = "photo.jpg",
                         deleteSource = true,
                     )
-                } ?: return@launch
+                }
+                val attachment = when (result) {
+                    is AttachmentIngest.Ready -> result.attachment
+                    is AttachmentIngest.TooLarge -> {
+                        Toast.makeText(
+                            context,
+                            AttachmentLimits.tooLargeMessage(result.limitBytes),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        return@launch
+                    }
+                    AttachmentIngest.Failed -> {
+                        Toast.makeText(context, "Couldn’t attach that photo", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                }
                 chatState.addAttachment(attachment)
                 // A photo taken in the app never reaches the gallery on its own, so a
                 // copy goes to the Convo folder while the toggle is on.
