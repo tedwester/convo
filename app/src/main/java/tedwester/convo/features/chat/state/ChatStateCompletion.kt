@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import tedwester.convo.core.network.model.ChatMessageDto
 import tedwester.convo.core.network.model.FilePayload
 import tedwester.convo.core.network.model.OpenRouterModel
+import tedwester.convo.core.network.model.ProviderPreferences
 import tedwester.convo.core.network.model.ReasoningRequest
 import tedwester.convo.features.chat.data.CompletionRequest
 import tedwester.convo.features.chat.model.ChatAttachment
@@ -48,6 +49,7 @@ internal suspend fun ChatState.buildApiHistoryFrom(
                 ChatMessageDto(role = "assistant", content = message.apiContent())
             } else {
                 val images = message.attachments.filter { it.isImage }
+                val videos = message.attachments.filter { it.isVideo }
                 val media = message.attachments.filter { it.isAudio || it.isVideo }
                 val documents = message.attachments.filter {
                     !it.isImage && !it.isAudio && !it.isVideo
@@ -79,6 +81,7 @@ internal suspend fun ChatState.buildApiHistoryFrom(
                         images.isNotEmpty(),
                     ),
                     imageDataUrls = images.mapNotNull { encodeImageDataUrl(it) },
+                    videoUrls = videos.mapNotNull { encodeVideoDataUrl(it) },
                     fileParts = encoded.map { it.second },
                 )
             }
@@ -116,6 +119,16 @@ internal fun ChatState.encodeImageDataUrl(attachment: ChatAttachment): String? {
     val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
     if (bytes.isEmpty()) return null
     val mime = attachment.mimeType?.takeIf { it.startsWith("image/") } ?: "image/jpeg"
+    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    return "data:$mime;base64,$b64"
+}
+
+internal fun ChatState.encodeVideoDataUrl(attachment: ChatAttachment): String? {
+    val file = File(attachment.path)
+    if (!file.exists() || !file.isFile) return null
+    val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+    if (bytes.isEmpty()) return null
+    val mime = attachment.mimeType?.takeIf { it.startsWith("video/") } ?: "video/mp4"
     val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
     return "data:$mime;base64,$b64"
 }
@@ -188,9 +201,11 @@ internal fun ChatState.runCompletion(
     val chatId = currentChatId ?: return
     val id = assistantId ?: ++currentId
     val enableWebSearch = isSearchEnabled && model.supportsWebSearch
-    if (enableWebSearch && !searchStore.load().persistAfterPrompt) {
+    val searchPrefs = searchStore.load()
+    if (enableWebSearch && !searchPrefs.persistAfterPrompt) {
         isSearchEnabled = false
     }
+    val apiPrefs = apiPreferencesStore.load()
     val expectThinking = snapshotExpectStreamedThinking(model)
     if (assistantId == null) {
         messages += ChatMessage(
@@ -220,14 +235,46 @@ internal fun ChatState.runCompletion(
             chatId = chatId,
             apiKey = apiKey,
             model = model,
-            history = history,
+            history = trimHistoryToContext(history, model, apiPrefs.maxTokens),
             messages = messages.toList(),
             assistantId = id,
             appendVariant = appendVariant,
             enableWebSearch = enableWebSearch,
             systemMessage = systemMessage,
             reasoning = reasoning,
-            maxTokens = apiPreferencesStore.load().maxTokens,
+            maxTokens = apiPrefs.maxTokens,
+            providerPreferences = ProviderPreferences(
+                sort = apiPrefs.providerSort,
+                zdr = apiPrefs.providerZdr,
+                denyDataCollection = apiPrefs.providerDenyDataCollection,
+            ),
+            webSearchMaxResults = if (enableWebSearch) searchPrefs.maxResults else null,
+            maxToolCalls = if (enableWebSearch) searchPrefs.maxToolCalls else null,
         ),
     )
+}
+
+internal fun trimHistoryToContext(
+    history: List<ChatMessageDto>,
+    model: OpenRouterModel,
+    maxTokens: Int?,
+): List<ChatMessageDto> {
+    val contextLength = model.contextLength ?: return history
+    if (contextLength <= 0) return history
+    val budget = (contextLength - (maxTokens ?: 0) - contextLength / 10)
+        .coerceAtLeast(1024)
+    fun estimate(dto: ChatMessageDto): Int =
+        dto.content.length / 4 +
+            dto.imageDataUrls.size * 1200 +
+            dto.videoUrls.size * 4000 +
+            dto.fileParts.size * 1500 +
+            (dto.audioBase64?.length ?: 0) / 16
+    var estimated = history.sumOf(::estimate)
+    if (estimated <= budget) return history
+    val systemPrefix = history.takeWhile { it.role == "system" }
+    val rest = history.drop(systemPrefix.size).toMutableList()
+    while (rest.size > 1 && estimated > budget) {
+        estimated -= estimate(rest.removeAt(0))
+    }
+    return systemPrefix + rest
 }

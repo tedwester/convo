@@ -20,6 +20,8 @@ data class ReasoningPreferences(
     val effort: ReasoningEffort = ReasoningEffort.Medium,
 
     val streamThinking: Boolean = true,
+
+    val reasoningTokenBudget: Int? = null,
 ) {
     companion object {
         val Default = ReasoningPreferences()

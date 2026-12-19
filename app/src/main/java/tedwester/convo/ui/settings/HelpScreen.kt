@@ -173,7 +173,7 @@ fun HelpScreen(
                 body = """
                     Request timeout — how long Convo waits for an AI response before giving up (1–45 minutes, default 5). Longer timeouts help slow models or deep reasoning jobs; shorter ones fail faster if something stalls.
 
-                    Max tokens — caps how long the model's reply can be (default 12,000). OpenRouter bills by tokens; lowering this can reduce cost on verbose models. The value is sent as max_tokens on chat completion requests.
+                    Max tokens — caps how long the model's reply can be (default 12,000). OpenRouter bills by tokens; lowering this can reduce cost on verbose models. The value is sent as max_completion_tokens on chat completion requests.
                 """.trimIndent(),
             )
 

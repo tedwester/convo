@@ -3,8 +3,10 @@ package tedwester.convo.core.network
 import org.json.JSONArray
 import org.json.JSONObject
 import tedwester.convo.core.image.AssistantImages
+import tedwester.convo.core.network.model.ChatUsage
 import tedwester.convo.core.network.model.ModelReasoningConfig
 import tedwester.convo.core.network.model.StreamDelta
+import tedwester.convo.core.network.model.StreamErrorInfo
 import tedwester.convo.features.chat.model.ReasoningEffort
 
 internal fun extractContentText(raw: Any?): String = when (raw) {
@@ -107,6 +109,7 @@ internal fun parseReasoningDelta(delta: JSONObject): String? {
         val type = item.optString("type")
         if (type.isNotBlank() &&
             !type.equals("reasoning.text", ignoreCase = true) &&
+            !type.equals("reasoning.summary", ignoreCase = true) &&
             !type.equals("text", ignoreCase = true)
         ) {
             continue
@@ -121,21 +124,112 @@ internal fun parseReasoningDelta(delta: JSONObject): String? {
     return builder.toString().takeIf { it.isNotEmpty() }
 }
 
+internal fun parseUsage(json: JSONObject): ChatUsage = ChatUsage(
+    promptTokens = json.optIntOrNull("prompt_tokens") ?: json.optIntOrNull("input_tokens"),
+    completionTokens = json.optIntOrNull("completion_tokens")
+        ?: json.optIntOrNull("output_tokens"),
+    totalTokens = json.optIntOrNull("total_tokens"),
+    costUsd = json.optDoubleOrNullValue("cost"),
+    reasoningTokens = json.optJSONObject("completion_tokens_details")
+        ?.optIntOrNull("reasoning_tokens")
+        ?: json.optJSONObject("output_tokens_details")?.optIntOrNull("reasoning_tokens"),
+    cachedTokens = json.optJSONObject("prompt_tokens_details")
+        ?.optIntOrNull("cached_tokens")
+        ?: json.optJSONObject("input_tokens_details")?.optIntOrNull("cached_tokens"),
+    cacheWriteTokens = json.optJSONObject("prompt_tokens_details")
+        ?.optIntOrNull("cache_write_tokens")
+        ?: json.optJSONObject("input_tokens_details")?.optIntOrNull("cache_write_tokens"),
+    serverToolCallsRequested = json.optJSONObject("server_tool_use_details")
+        ?.optIntOrNull("tool_calls_requested"),
+    serverToolCallsExecuted = json.optJSONObject("server_tool_use_details")
+        ?.optIntOrNull("tool_calls_executed"),
+    webSearchRequests = json.optJSONObject("server_tool_use_details")
+        ?.optIntOrNull("web_search_requests"),
+)
+
+internal fun parseErrorInfo(error: JSONObject): StreamErrorInfo {
+    val metadata = error.optJSONObject("metadata")
+    return StreamErrorInfo(
+        message = error.optString("message").ifBlank { "Stream failed." },
+        code = error.optIntOrNull("code")
+            ?: error.optString("code").toIntOrNull(),
+        errorType = metadata?.optString("error_type")?.takeIf { it.isNotBlank() }
+            ?: error.optString("error_type").takeIf { it.isNotBlank() },
+        limitSource = metadata?.optString("limit_source")?.takeIf { it.isNotBlank() },
+    )
+}
+
+internal fun parseApiException(
+    body: String,
+    code: Int,
+    retryAfterSeconds: Long? = null,
+    generationId: String? = null,
+): OpenRouterApiException {
+    val info = runCatching {
+        val json = JSONObject(body)
+        val error = json.optJSONObject("error")
+        if (error != null) {
+            parseErrorInfo(error)
+        } else {
+            StreamErrorInfo(
+                message = json.optString("message").ifBlank { "Request failed ($code)." },
+            )
+        }
+    }.getOrElse { StreamErrorInfo(message = "Request failed ($code).") }
+    return OpenRouterApiException(
+        message = info.message,
+        code = code,
+        errorType = info.errorType,
+        generationId = generationId,
+        retryAfterSeconds = retryAfterSeconds,
+        limitSource = info.limitSource,
+    )
+}
+
 internal fun parseStreamDelta(data: String): StreamDelta? {
     return runCatching {
         val json = JSONObject(data)
-        val choices = json.optJSONArray("choices") ?: return null
-        if (choices.length() == 0) return null
-        val delta = choices.getJSONObject(0).optJSONObject("delta") ?: return null
+        json.optJSONObject("error")?.let { error ->
+            val info = parseErrorInfo(error)
+            val generationId = json.optString("id").takeIf { it.isNotBlank() }
+            return@runCatching StreamDelta(error = info.copy(generationId = generationId))
+        }
+        val usage = json.optJSONObject("usage")?.let(::parseUsage)
+        val choices = json.optJSONArray("choices")
+        if (choices == null || choices.length() == 0) {
+            return@runCatching usage?.let { StreamDelta(usage = it) }
+        }
+        val choice = choices.getJSONObject(0)
+        choice.optJSONObject("error")?.let { error ->
+            return@runCatching StreamDelta(error = parseErrorInfo(error), usage = usage)
+        }
+        val finishReason = choice.optString("finish_reason")
+            .takeIf { it.isNotBlank() && it != "null" }
+        val delta = choice.optJSONObject("delta")
+            ?: return@runCatching StreamDelta(finishReason = finishReason, usage = usage)
         val content = joinContent(
             extractContentText(delta.opt("content")),
             extractContentText(delta.optJSONArray("images")),
+            delta.optString("refusal"),
         ).takeIf { it.isNotEmpty() }
         val reasoning = parseReasoningDelta(delta)
-        if (content == null && reasoning == null) return null
-        StreamDelta(content = content, reasoning = reasoning)
+        if (content == null && reasoning == null && finishReason == null && usage == null) {
+            return@runCatching null
+        }
+        StreamDelta(
+            content = content,
+            reasoning = reasoning,
+            finishReason = finishReason,
+            usage = usage,
+        )
     }.getOrNull()
 }
+
+private fun JSONObject.optIntOrNull(key: String): Int? =
+    if (!has(key) || isNull(key)) null else optInt(key)
+
+private fun JSONObject.optDoubleOrNullValue(key: String): Double? =
+    if (!has(key) || isNull(key)) null else optDouble(key).takeUnless { it.isNaN() }
 
 internal fun parseErrorMessage(body: String, code: Int): String {
     val fallback = "Request failed ($code)."
@@ -148,6 +242,9 @@ internal fun parseErrorMessage(body: String, code: Int): String {
         msg ?: fallback
     }.getOrDefault(fallback)
 }
+
+internal fun parseRetryAfterSeconds(value: String?): Long? =
+    value?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
 
 internal fun parseReasoningConfig(json: JSONObject): ModelReasoningConfig {
     val supportedEfforts: List<ReasoningEffort>? = when {

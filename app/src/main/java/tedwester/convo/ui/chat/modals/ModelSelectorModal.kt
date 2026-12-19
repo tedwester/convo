@@ -73,6 +73,7 @@ import java.util.Locale
 
 private val ModelSelectorHorizontalPadding = 20.dp
 private const val ModelFetchRetryMs = 2_000L
+private const val ModelFetchMaxAttempts = 30
 private const val FilterAnimMs = 220
 
 data class SelectorTopOption(
@@ -203,17 +204,18 @@ private fun ModelSelectorContent(
     LaunchedEffect(activeFilters, apiKey) {
         loading = true
         models = null
-        while (true) {
-            val fetched = runCatching {
+        var fetchedModels: List<OpenRouterModel>? = null
+        for (attempt in 0 until ModelFetchMaxAttempts) {
+            fetchedModels = runCatching {
                 api.fetchModels(apiKey = apiKey, query = activeFilters.toQuery())
+            }.getOrNull()
+            if (fetchedModels != null) break
+            if (attempt < ModelFetchMaxAttempts - 1) {
+                delay(ModelFetchRetryMs)
             }
-            if (fetched.isSuccess) {
-                models = fetched.getOrThrow()
-                loading = false
-                break
-            }
-            delay(ModelFetchRetryMs)
         }
+        models = fetchedModels
+        loading = false
     }
 
     Column(modifier = modifier.fillMaxWidth().fillMaxHeight()) {

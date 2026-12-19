@@ -112,6 +112,43 @@ fun ReasoningSettingsModal(
             }
         }
 
+        if (model.reasoningConfig?.supportsMaxTokens == true) {
+            Spacer(modifier = Modifier.height(24.dp))
+            Text(
+                text = "Reasoning token budget",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                EffortChip(
+                    label = "Off",
+                    selected = preferences.reasoningTokenBudget == null,
+                    enabled = true,
+                    onClick = {
+                        onPreferencesChange(preferences.copy(reasoningTokenBudget = null))
+                    },
+                )
+                listOf(1_000, 2_000, 4_000, 8_000, 16_000, 32_000).forEach { budget ->
+                    EffortChip(
+                        label = if (budget >= 1000) "${budget / 1000}k" else budget.toString(),
+                        selected = preferences.reasoningTokenBudget == budget,
+                        enabled = true,
+                        onClick = {
+                            onPreferencesChange(
+                                preferences.copy(reasoningTokenBudget = budget),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(24.dp))
 
         Row(

@@ -101,7 +101,7 @@ fun OnboardingScreen(
         isLoading = true
         scope.launch {
             try {
-                api.fetchModels(apiKey = trimmedKey)
+                api.fetchKeyInfo(apiKey = trimmedKey)
                 onComplete(trimmedKey)
             } catch (e: Exception) {
                 error = e.message ?: KeyVerificationFailedText

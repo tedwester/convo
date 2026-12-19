@@ -167,8 +167,11 @@ internal fun ChatState.enrichModel(model: OpenRouterModel): OpenRouterModel {
 
 internal fun ChatState.loadReasoningPreferences(modelId: String?): ReasoningPreferences {
     if (modelId.isNullOrBlank()) return ReasoningPreferences.Default
-    val loaded = reasoningStore.load(modelId)
     val model = selectedModel?.takeIf { it.id == modelId } ?: api.findCachedModel(modelId)
+    val loaded = reasoningStore.load(
+        modelId,
+        defaultEnabled = model?.reasoningConfig?.defaultEnabled ?: true,
+    )
     val levels = model?.supportedEffortLevels().orEmpty()
     val normalizedEffort = loaded.effort.takeIf { it in levels }
         ?: model?.reasoningConfig?.defaultEffort?.takeIf { it in levels }

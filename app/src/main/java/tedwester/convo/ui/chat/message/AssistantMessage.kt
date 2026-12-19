@@ -225,6 +225,9 @@ internal fun AssistantMessage(
                             text = bodyText.ifBlank { EMPTY_RESPONSE_TEXT },
                         )
                     }
+                    if (!message.isStreaming) {
+                        UsageLabel(usage = message.activeUsage())
+                    }
                     audioAttachment?.takeIf { showVoiceToggle }?.let { attachment ->
                         VoiceReplyDisplayToggle(
                             showAsText = showVoiceAsText,
@@ -524,6 +527,7 @@ private fun AssistantVariantPage(
                     onViewAttachment = onViewAttachment,
                 )
             }
+            UsageLabel(usage = message.usageAt(variantIndex))
         }
         if (showEmptyFallback) {
             AssistantStatusText(

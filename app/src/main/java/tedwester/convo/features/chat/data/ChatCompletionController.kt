@@ -28,6 +28,9 @@ import tedwester.convo.core.network.OpenRouterApi
 import tedwester.convo.core.network.model.ChatMessageDto
 import tedwester.convo.core.network.model.OpenRouterModel
 import tedwester.convo.core.network.model.ReasoningRequest
+import tedwester.convo.core.network.OpenRouterApiException
+import tedwester.convo.core.network.model.ChatUsage
+import tedwester.convo.core.network.model.ProviderPreferences
 import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.ui.chat.message.saveMediaAttachmentsToGallery
 import tedwester.convo.features.chat.model.AssistantSegment
@@ -40,6 +43,7 @@ import tedwester.convo.features.chat.model.appendAlignedDurations
 import tedwester.convo.features.chat.model.appendAlignedReasoning
 import tedwester.convo.features.chat.model.appendAlignedSearch
 import tedwester.convo.features.chat.model.appendAlignedSegments
+import tedwester.convo.features.chat.model.appendAlignedUsage
 import tedwester.convo.features.chat.model.asStopped
 import java.util.concurrent.ConcurrentHashMap
 
@@ -67,6 +71,9 @@ data class CompletionRequest(
     val systemMessage: String,
     val reasoning: ReasoningRequest? = null,
     val maxTokens: Int? = null,
+    val providerPreferences: ProviderPreferences = ProviderPreferences.Default,
+    val webSearchMaxResults: Int? = null,
+    val maxToolCalls: Int? = null,
 )
 
 data class SpecialGenerationRequest(
@@ -82,6 +89,7 @@ data class SpecialGenerationOutcome(
     val content: String,
     val attachments: List<ChatAttachment> = emptyList(),
     val success: Boolean = true,
+    val webSearchSteps: List<WebSearchStep> = emptyList(),
 )
 
 class ChatCompletionController(
@@ -275,6 +283,9 @@ class ChatCompletionController(
         val contentBuffer = StringBuilder()
         val reasoningBuffer = StringBuilder()
         val segmentBuilder = AssistantSegmentBuilder()
+        var latestUsage: ChatUsage? = null
+        var finishReason: String? = null
+        var streamFailure: OpenRouterApiException? = null
         // OpenRouter repeats the cumulative images[] array on every SSE event
         // for image-output chat models. Track seen URLs so each image is
         // appended once instead of stacking N duplicate placeholders.
@@ -311,7 +322,24 @@ class ChatCompletionController(
                 reasoning = request.reasoning,
                 maxTokens = request.maxTokens,
                 requestImageOutput = request.model.supportsImageOutput,
+                providerPreferences = request.providerPreferences,
+                sessionId = request.chatId,
+                webSearchMaxResults = request.webSearchMaxResults,
+                maxToolCalls = request.maxToolCalls,
             ).collect { delta ->
+                delta.error?.let { info ->
+                    val failure = OpenRouterApiException(
+                        message = info.message,
+                        code = info.code,
+                        errorType = info.errorType,
+                        generationId = info.generationId,
+                        limitSource = info.limitSource,
+                    )
+                    streamFailure = failure
+                    throw failure
+                }
+                delta.usage?.let { latestUsage = it }
+                delta.finishReason?.let { finishReason = it }
                 val searchUpdatesOpenSearch =
                     delta.webSearchSteps != null && segmentBuilder.hasOpenSearch
                 if (searchUpdatesOpenSearch) {
@@ -378,7 +406,23 @@ class ChatCompletionController(
             }
             currentCoroutineContext().ensureActive()
             if (session.userStopped) return
-            val finalText = contentBuffer.toString().ifBlank { EMPTY_RESPONSE_TEXT }
+            val reasoningAteBudget = latestUsage?.let { usage ->
+                val reasoningTokens = usage.reasoningTokens ?: return@let false
+                val completionTokens = usage.completionTokens ?: return@let false
+                completionTokens - reasoningTokens <= 0
+            } ?: false
+            val rawFinalText = contentBuffer.toString()
+            val finalText = when {
+                rawFinalText.isNotBlank() && finishReason == "length" ->
+                    "$rawFinalText\n\n⚠ Response cut off: token limit reached."
+                rawFinalText.isNotBlank() -> rawFinalText
+                finishReason == "length" || reasoningAteBudget ->
+                    "⚠ The model used its whole token budget without producing a visible reply. " +
+                        "Try raising Max tokens or lowering reasoning effort."
+                finishReason == "content_filter" ->
+                    "⚠ The model refused to answer this request."
+                else -> EMPTY_RESPONSE_TEXT
+            }
             val finalReasoning = reasoningBuffer.toString()
             sessionMutex.withLock {
                 if (session.userStopped) return@withLock
@@ -388,6 +432,7 @@ class ChatCompletionController(
                     reasoning = finalReasoning,
                     thoughtDurationMs = resolveThoughtDuration(),
                     segments = segmentBuilder.snapshot(finalized = true),
+                    usage = latestUsage,
                 )
             }
             if (!session.userStopped) {
@@ -410,6 +455,7 @@ class ChatCompletionController(
                             stoppedWhileThinking = finalText == STOPPED_RESPONSE_TEXT &&
                                 request.reasoning?.exclude == false,
                             segments = segmentBuilder.snapshot(finalized = true),
+                            usage = latestUsage,
                         )
                     }
                     onCompleted(session, success = true)
@@ -424,8 +470,13 @@ class ChatCompletionController(
             throw e
         } catch (e: Exception) {
             if (session.userStopped) return
-            val finalText = contentBuffer.toString().ifBlank {
-                "⚠ ${e.message ?: "Something went wrong"}"
+            val failureMessage = describeStreamFailure(e, streamFailure)
+            val partialText = contentBuffer.toString()
+            val finalText = when {
+                streamFailure != null && partialText.isNotBlank() ->
+                    "$partialText\n\n⚠ $failureMessage"
+                partialText.isNotBlank() -> partialText
+                else -> "⚠ $failureMessage"
             }
             val finalReasoning = reasoningBuffer.toString()
             sessionMutex.withLock {
@@ -436,6 +487,7 @@ class ChatCompletionController(
                     reasoning = finalReasoning,
                     thoughtDurationMs = resolveThoughtDuration(),
                     segments = segmentBuilder.snapshot(finalized = true),
+                    usage = latestUsage,
                 )
             }
             if (!session.userStopped) {
@@ -479,6 +531,7 @@ class ChatCompletionController(
                     session = session,
                     content = outcome.content,
                     attachments = outcome.attachments,
+                    webSearchSteps = outcome.webSearchSteps,
                 )
             }
             if (!session.userStopped) {
@@ -527,6 +580,7 @@ class ChatCompletionController(
         session: Session,
         content: String,
         attachments: List<ChatAttachment>,
+        webSearchSteps: List<WebSearchStep> = emptyList(),
     ) {
         val index = session.messages.indexOfFirst { it.id == session.assistantId }
         if (index < 0) return
@@ -560,10 +614,25 @@ class ChatCompletionController(
             } else {
                 Triple(listOf(resolvedContent), listOf(attachments), 0)
             }
+        val specialSegments = if (webSearchSteps.isNotEmpty()) {
+            buildList {
+                add(AssistantSegment.Search(webSearchSteps))
+                if (resolvedContent.isNotBlank()) {
+                    add(AssistantSegment.Text(resolvedContent))
+                }
+            }
+        } else {
+            emptyList()
+        }
         val nextSegments = existing.segmentVariants.appendAlignedSegments(
             priorVariants.size,
             session.appendVariant && slotCount > 0 && priorVariants.isNotEmpty(),
-            emptyList(),
+            specialSegments,
+        )
+        val nextUsage = existing.usageVariants.appendAlignedUsage(
+            priorVariants.size,
+            session.appendVariant && slotCount > 0 && priorVariants.isNotEmpty(),
+            null,
         )
         session.messages[index] = existing.copy(
             content = resolvedContent,
@@ -572,8 +641,11 @@ class ChatCompletionController(
             statusLabel = null,
             variants = nextVariants,
             attachmentVariants = nextAttachmentVariants,
-            segments = emptyList(),
+            webSearchSteps = webSearchSteps,
+            segments = specialSegments,
             segmentVariants = nextSegments,
+            usage = null,
+            usageVariants = nextUsage,
             reasoning = "",
             reasoningVariants = emptyList(),
             variantIndex = nextIndex,
@@ -609,6 +681,19 @@ class ChatCompletionController(
         )
     }
 
+    private fun describeStreamFailure(e: Exception, streamFailure: OpenRouterApiException?): String {
+        val failure = streamFailure ?: e as? OpenRouterApiException
+        val base = failure?.message?.takeIf { it.isNotBlank() }
+            ?: e.message?.takeIf { it.isNotBlank() }
+            ?: "Something went wrong"
+        val generationId = failure?.generationId?.takeIf { it.isNotBlank() }
+        return if (generationId != null && !base.contains(generationId)) {
+            "$base (generation $generationId)"
+        } else {
+            base
+        }
+    }
+
     private fun finalizeAssistant(
         session: Session,
         text: String,
@@ -616,6 +701,7 @@ class ChatCompletionController(
         thoughtDurationMs: Long? = null,
         stoppedWhileThinking: Boolean = false,
         segments: List<AssistantSegment> = emptyList(),
+        usage: ChatUsage? = null,
     ) {
         val index = session.messages.indexOfFirst { it.id == session.assistantId }
         if (index < 0) return
@@ -653,6 +739,7 @@ class ChatCompletionController(
             appending,
             finalizedSegments,
         )
+        val nextUsage = existing.usageVariants.appendAlignedUsage(prior.size, appending, usage)
         session.messages[index] = existing.copy(
             content = text,
             reasoning = reasoning,
@@ -664,6 +751,8 @@ class ChatCompletionController(
             webSearchStepVariants = nextWebSearch,
             segments = finalizedSegments,
             segmentVariants = nextSegments,
+            usage = usage,
+            usageVariants = nextUsage,
             stoppedWhileThinking = stoppedWhileThinking,
             variantIndex = nextVariants.lastIndex,
             isStreaming = false,

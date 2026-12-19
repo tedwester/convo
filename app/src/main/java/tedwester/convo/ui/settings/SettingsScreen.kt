@@ -16,6 +16,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -91,8 +93,10 @@ import java.util.Locale
 private const val SettingsAnimMs = 240
 private const val HelpPageAnimMs = 300
 private const val ModelFetchRetryMs = 2_000L
+private const val ModelFetchMaxAttempts = 30
 private const val OpenRouterLogsUrl = "https://openrouter.ai/logs"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     apiKey: String,
@@ -198,7 +202,7 @@ fun SettingsScreen(
 
     LaunchedEffect(apiKey, voicePreferences.transcriptionModelId, voicePreferences.replyModelId) {
         if (apiKey.isBlank()) return@LaunchedEffect
-        while (true) {
+        for (attempt in 0 until ModelFetchMaxAttempts) {
             val fetched = runCatching {
                 api.fetchModels(
                     apiKey = apiKey,
@@ -220,7 +224,9 @@ fun SettingsScreen(
                     ?.name
                 break
             }
-            delay(ModelFetchRetryMs)
+            if (attempt < ModelFetchMaxAttempts - 1) {
+                delay(ModelFetchRetryMs)
+            }
         }
     }
 
@@ -275,7 +281,7 @@ fun SettingsScreen(
         saveError = null
         scope.launch {
             try {
-                api.fetchModels(trimmedKeyDraft)
+                api.fetchKeyInfo(trimmedKeyDraft)
                 onApiKeyChanged(trimmedKeyDraft)
             } catch (e: Exception) {
                 saveError = e.message ?: KeyVerificationFailedText
@@ -547,6 +553,123 @@ fun SettingsScreen(
                     textStyle = primaryButtonTextStyle,
                     modifier = primaryButtonModifier,
                 )
+
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = "Provider routing",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "How OpenRouter picks the provider behind a model. Auto balances price, speed, and reliability.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Sort providers by",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SettingsChoiceChip(
+                        label = "Auto",
+                        selected = apiPreferences.providerSort == null,
+                        onClick = {
+                            onApiPreferencesChanged(apiPreferences.copy(providerSort = null))
+                        },
+                    )
+                    SettingsChoiceChip(
+                        label = "Price",
+                        selected = apiPreferences.providerSort == "price",
+                        onClick = {
+                            onApiPreferencesChanged(apiPreferences.copy(providerSort = "price"))
+                        },
+                    )
+                    SettingsChoiceChip(
+                        label = "Throughput",
+                        selected = apiPreferences.providerSort == "throughput",
+                        onClick = {
+                            onApiPreferencesChanged(
+                                apiPreferences.copy(providerSort = "throughput"),
+                            )
+                        },
+                    )
+                    SettingsChoiceChip(
+                        label = "Latency",
+                        selected = apiPreferences.providerSort == "latency",
+                        onClick = {
+                            onApiPreferencesChanged(
+                                apiPreferences.copy(providerSort = "latency"),
+                            )
+                        },
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 16.dp),
+                    ) {
+                        Text(
+                            text = "Zero-retention providers only",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "Only route to providers that don't retain your data",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    ConvoToggle(
+                        checked = apiPreferences.providerZdr,
+                        onCheckedChange = { enabled ->
+                            onApiPreferencesChanged(
+                                apiPreferences.copy(providerZdr = enabled),
+                            )
+                        },
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 16.dp),
+                    ) {
+                        Text(
+                            text = "No training on my data",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "Only route to providers that don't use your data for training",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    ConvoToggle(
+                        checked = apiPreferences.providerDenyDataCollection,
+                        onCheckedChange = { enabled ->
+                            onApiPreferencesChanged(
+                                apiPreferences.copy(providerDenyDataCollection = enabled),
+                            )
+                        },
+                    )
+                }
                 }
 
                 SettingsSection(
@@ -573,6 +696,58 @@ fun SettingsScreen(
                             )
                         },
                     )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Results per search",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(3, 5, 10, 25).forEach { count ->
+                        SettingsChoiceChip(
+                            label = count.toString(),
+                            selected = searchPreferences.maxResults == count,
+                            onClick = {
+                                onSearchPreferencesChanged(
+                                    searchPreferences.copy(maxResults = count),
+                                )
+                            },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Max searches per reply",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
+                )
+                Text(
+                    text = "Caps how many searches the model can run in one reply.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(5, 10, 20, 30).forEach { count ->
+                        SettingsChoiceChip(
+                            label = count.toString(),
+                            selected = searchPreferences.maxToolCalls == count,
+                            onClick = {
+                                onSearchPreferencesChanged(
+                                    searchPreferences.copy(maxToolCalls = count),
+                                )
+                            },
+                        )
+                    }
                 }
                 }
 
@@ -882,3 +1057,36 @@ fun SettingsScreen(
 
 private fun formatTimeoutLabel(minutes: Int): String =
     if (minutes == 1) "1 minute" else "$minutes minutes"
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.onBackground.copy(alpha = 0.28f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+    }
+    val backgroundColor = if (selected) {
+        MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f)
+    } else {
+        Color.Transparent
+    }
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        color = MaterialTheme.colorScheme.onBackground.copy(
+            alpha = if (selected) 0.95f else 0.75f,
+        ),
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(backgroundColor)
+            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
