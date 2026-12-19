@@ -9,7 +9,9 @@ import java.io.File
 import tedwester.convo.core.audio.PcmAudio
 import tedwester.convo.core.network.model.ImageRequest
 import tedwester.convo.core.network.model.OpenRouterModel
+import tedwester.convo.core.network.model.ProviderPreferences
 import tedwester.convo.core.network.model.SpeechRequest
+import tedwester.convo.core.network.model.WebSearchStep
 import tedwester.convo.core.network.model.TranscriptionRequest
 import tedwester.convo.core.network.model.VideoFrameImage
 import tedwester.convo.core.network.model.VideoRequest
@@ -76,6 +78,7 @@ internal fun ChatState.runSpeechReply(
         ),
     ) { updateStatus ->
         var ttsInput = ""
+        var searchSteps: List<WebSearchStep> = emptyList()
         try {
             ttsInput = if (conversation) {
                 updateStatus("Thinking of a reply…")
@@ -97,7 +100,11 @@ internal fun ChatState.runSpeechReply(
                     replyModel = replyModel,
                     voiceId = resolveTtsVoice(model),
                 )
-                api.chatCompletion(
+                val apiPrefs = apiPreferencesStore.load()
+                val searchPrefs = searchStore.load()
+                val searchEnabled = isSearchEnabled &&
+                    replyModel?.supportsWebSearch == true
+                val completion = api.chatCompletion(
                     apiKey = apiKey,
                     model = replyModelId,
                     messages = buildApiHistoryFrom(
@@ -105,10 +112,17 @@ internal fun ChatState.runSpeechReply(
                         assistantIndex.takeIf { it >= 0 },
                         additionalSystemMessage = conversationSystem,
                     ),
-                    enableWebSearch = isSearchEnabled &&
-                        replyModel?.supportsWebSearch == true,
-                    maxTokens = apiPreferencesStore.load().maxTokens,
+                    enableWebSearch = searchEnabled,
+                    maxTokens = apiPrefs.maxTokens,
+                    providerPreferences = ProviderPreferences(
+                        sort = apiPrefs.providerSort,
+                        zdr = apiPrefs.providerZdr,
+                        denyDataCollection = apiPrefs.providerDenyDataCollection,
+                    ),
+                    sessionId = chatId,
                 )
+                searchSteps = completion.webSearchSteps
+                completion.text
             } else {
                 userText
             }.trim()
@@ -144,7 +158,11 @@ internal fun ChatState.runSpeechReply(
             if (attachment == null) {
                 SpecialGenerationOutcome(EMPTY_RESPONSE_TEXT)
             } else {
-                SpecialGenerationOutcome(content = ttsInput, attachments = listOf(attachment))
+                SpecialGenerationOutcome(
+                    content = ttsInput,
+                    attachments = listOf(attachment),
+                    webSearchSteps = searchSteps,
+                )
             }
         } catch (e: CancellationException) {
             throw e

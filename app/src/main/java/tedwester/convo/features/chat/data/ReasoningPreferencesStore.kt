@@ -10,16 +10,20 @@ class ReasoningPreferencesStore(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun load(modelId: String): ReasoningPreferences {
+    fun load(modelId: String, defaultEnabled: Boolean = true): ReasoningPreferences {
         if (modelId.isBlank()) return ReasoningPreferences.Default
         val prefix = keyPrefix(modelId)
-        if (!prefs.contains("${prefix}_enabled")) return ReasoningPreferences.Default
+        if (!prefs.contains("${prefix}_enabled")) {
+            return ReasoningPreferences.Default.copy(enabled = defaultEnabled)
+        }
         return ReasoningPreferences(
             enabled = prefs.getBoolean("${prefix}_enabled", true),
             effort = ReasoningEffort.fromApiValue(
                 prefs.getString("${prefix}_effort", ReasoningEffort.Medium.apiValue),
             ),
             streamThinking = prefs.getBoolean("${prefix}_stream", true),
+            reasoningTokenBudget = prefs.getInt("${prefix}_token_budget", 0)
+                .takeIf { it > 0 },
         )
     }
 
@@ -30,6 +34,7 @@ class ReasoningPreferencesStore(context: Context) {
             .putBoolean("${prefix}_enabled", prefsValue.enabled)
             .putString("${prefix}_effort", prefsValue.effort.apiValue)
             .putBoolean("${prefix}_stream", prefsValue.streamThinking)
+            .putInt("${prefix}_token_budget", prefsValue.reasoningTokenBudget ?: 0)
             .apply()
     }
 

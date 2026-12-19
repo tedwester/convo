@@ -59,7 +59,7 @@ internal fun ChatState.maybeGenerateTitle() {
 
     scope.launch {
         try {
-            val title = generateTitleFor(userText, assistantText) ?: return@launch
+            val title = generateTitleFor(chatId, userText, assistantText) ?: return@launch
             val latest = messages.toList()
             val stillAutomatic = chats.firstOrNull { it.id == chatId }?.title?.let { listed ->
                 listed == "New chat" || listed == repository.deriveTitle(latest)
@@ -74,6 +74,7 @@ internal fun ChatState.maybeGenerateTitle() {
 }
 
 private suspend fun ChatState.generateTitleFor(
+    chatId: String,
     userText: String,
     assistantText: String,
 ): String? {
@@ -83,6 +84,9 @@ private suspend fun ChatState.generateTitleFor(
     for (model in TitleModelChain) {
         repeat(TitleRetriesPerModel) { attempt ->
             if (attempt > 0) delay(TitleRetryDelayMs)
+            val supportsStructured = api.findCachedModel(model)
+                ?.supportedParameters
+                ?.any { it.equals("structured_outputs", ignoreCase = true) } == true
             val raw = runCatching {
                 api.chatCompletion(
                     apiKey = key,
@@ -90,13 +94,33 @@ private suspend fun ChatState.generateTitleFor(
                     messages = listOf(ChatMessageDto(role = "user", content = prompt)),
                     reasoning = ReasoningRequest(effort = "none", exclude = true),
                     maxTokens = TitleMaxTokens,
+                    sessionId = chatId,
+                    structuredSchema = if (supportsStructured) buildTitleSchema() else null,
+                    structuredSchemaName = "title",
+                    requireParameters = supportsStructured,
                 )
-            }.getOrNull()?.trim().orEmpty()
+            }.getOrNull()?.text?.trim().orEmpty()
             parseTitleResponse(raw)?.let { return it }
         }
     }
     return null
 }
+
+internal fun buildTitleSchema(): JSONObject =
+    JSONObject().apply {
+        put("type", "object")
+        put(
+            "properties",
+            JSONObject().apply {
+                put(
+                    "title",
+                    JSONObject().apply { put("type", "string") },
+                )
+            },
+        )
+        put("required", org.json.JSONArray().apply { put("title") })
+        put("additionalProperties", false)
+    }
 
 internal fun buildTitlePrompt(userText: String, assistantText: String): String {
     val conversation = buildString {

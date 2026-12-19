@@ -5,6 +5,8 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import tedwester.convo.features.chat.model.Chat
+import tedwester.convo.core.network.model.ChatUsage
+import tedwester.convo.core.network.parseUsage
 import tedwester.convo.features.chat.model.AssistantSegment
 import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.features.chat.model.ChatMessage
@@ -371,6 +373,21 @@ class ChatRepository(context: Context) {
                     },
                 )
             }
+            message.usage?.let { put("usage", usageToJson(it)) }
+            if (message.usageVariants.isNotEmpty()) {
+                put(
+                    "usageVariants",
+                    JSONArray().apply {
+                        message.usageVariants.forEach { variantUsage ->
+                            if (variantUsage == null) {
+                                put(JSONObject.NULL)
+                            } else {
+                                put(usageToJson(variantUsage))
+                            }
+                        }
+                    },
+                )
+            }
             if (message.segments.any { it is AssistantSegment.Search }) {
                 put("segments", segmentsToJson(message.segments))
             }
@@ -487,6 +504,8 @@ class ChatRepository(context: Context) {
             webSearchStepVariants = parseWebSearchStepVariants(
                 obj.optJSONArray("webSearchStepVariants"),
             ),
+            usage = obj.optJSONObject("usage")?.let(::parseUsage),
+            usageVariants = parseUsageVariants(obj.optJSONArray("usageVariants")),
             segments = parseSegments(obj.optJSONArray("segments")),
             segmentVariants = parseSegmentVariants(
                 obj.optJSONArray("segmentVariants"),
@@ -694,6 +713,53 @@ class ChatRepository(context: Context) {
     private fun parseSegmentVariants(
         array: JSONArray?,
     ): List<List<AssistantSegment>> = parseNestedList(array, ::parseSegments)
+
+    private fun usageToJson(usage: ChatUsage): JSONObject =
+        JSONObject().apply {
+            usage.promptTokens?.let { put("prompt_tokens", it) }
+            usage.completionTokens?.let { put("completion_tokens", it) }
+            usage.totalTokens?.let { put("total_tokens", it) }
+            usage.costUsd?.let { put("cost", it) }
+            usage.reasoningTokens?.let { reasoningTokens ->
+                put(
+                    "completion_tokens_details",
+                    JSONObject().apply { put("reasoning_tokens", reasoningTokens) },
+                )
+            }
+            if (usage.cachedTokens != null || usage.cacheWriteTokens != null) {
+                put(
+                    "prompt_tokens_details",
+                    JSONObject().apply {
+                        usage.cachedTokens?.let { put("cached_tokens", it) }
+                        usage.cacheWriteTokens?.let { put("cache_write_tokens", it) }
+                    },
+                )
+            }
+            if (usage.serverToolCallsRequested != null ||
+                usage.serverToolCallsExecuted != null ||
+                usage.webSearchRequests != null
+            ) {
+                put(
+                    "server_tool_use_details",
+                    JSONObject().apply {
+                        usage.serverToolCallsRequested?.let {
+                            put("tool_calls_requested", it)
+                        }
+                        usage.serverToolCallsExecuted?.let {
+                            put("tool_calls_executed", it)
+                        }
+                        usage.webSearchRequests?.let { put("web_search_requests", it) }
+                    },
+                )
+            }
+        }
+
+    private fun parseUsageVariants(array: JSONArray?): List<ChatUsage?> {
+        if (array == null || array.length() == 0) return emptyList()
+        return List(array.length()) { index ->
+            array.optJSONObject(index)?.let(::parseUsage)
+        }
+    }
 
     private fun parseWebSearchStep(obj: JSONObject): WebSearchStep {
         val citationsArray = obj.optJSONArray("citations")

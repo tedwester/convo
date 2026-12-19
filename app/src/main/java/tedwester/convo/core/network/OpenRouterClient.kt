@@ -18,6 +18,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import tedwester.convo.core.network.model.ChatCompletionResult
 import tedwester.convo.core.network.model.ChatMessageDto
 import tedwester.convo.core.network.model.GeneratedImage
 import tedwester.convo.core.network.model.ImageRequest
@@ -27,6 +28,7 @@ import tedwester.convo.core.network.model.ModelPricing
 import tedwester.convo.core.network.model.ModelReasoningConfig
 import tedwester.convo.core.network.model.OpenRouterKeyInfo
 import tedwester.convo.core.network.model.OpenRouterModel
+import tedwester.convo.core.network.model.ProviderPreferences
 import tedwester.convo.core.network.model.ReasoningRequest
 import tedwester.convo.core.network.model.SpeechRequest
 import tedwester.convo.core.network.model.SpeechResult
@@ -58,6 +60,33 @@ class OpenRouterClient(
     }
 
     private val modelCache = linkedMapOf<String, CachedModels>()
+    private val modelCacheLock = Any()
+
+    private fun Response.apiException(body: String): OpenRouterApiException =
+        parseApiException(
+            body = body,
+            code = code(),
+            retryAfterSeconds = parseRetryAfterSeconds(header("Retry-After")),
+            generationId = header("X-Generation-Id"),
+        )
+
+    private suspend fun <T> withApiRetry(
+        retryable: (OpenRouterApiException) -> Boolean = { it.isRetryable },
+        block: suspend () -> T,
+    ): T {
+        var attempt = 0
+        while (true) {
+            try {
+                return block()
+            } catch (e: OpenRouterApiException) {
+                if (!retryable(e) || attempt >= MAX_RETRY_ATTEMPTS) throw e
+                attempt++
+                val backoffMs = e.retryAfterSeconds?.times(1000)
+                    ?: (RETRY_BASE_DELAY_MS shl (attempt - 1))
+                delay(backoffMs.coerceIn(500L, MAX_RETRY_DELAY_MS))
+            }
+        }
+    }
 
     override suspend fun fetchModels(
         apiKey: String,
@@ -65,29 +94,38 @@ class OpenRouterClient(
     ): List<OpenRouterModel> {
         val now = System.currentTimeMillis()
         val key = query.cacheKey
-        val cached = modelCache[key]
+        val cached = synchronized(modelCacheLock) { modelCache[key] }
         if (cached != null && now - cached.atMillis < MODEL_CACHE_TTL_MILLIS) {
             return cached.models
         }
 
         val fetched = fetchModelsFromNetwork(apiKey, query)
-        modelCache[key] = CachedModels(fetched, now)
-        while (modelCache.size > MODEL_CACHE_MAX_ENTRIES) {
-            val oldest = modelCache.keys.firstOrNull() ?: break
-            modelCache.remove(oldest)
+        synchronized(modelCacheLock) {
+            modelCache[key] = CachedModels(fetched, now)
+            while (modelCache.size > MODEL_CACHE_MAX_ENTRIES) {
+                val oldest = modelCache.keys.firstOrNull() ?: break
+                modelCache.remove(oldest)
+            }
         }
         return fetched
     }
 
     override fun findCachedModel(id: String): OpenRouterModel? {
         if (id.isBlank()) return null
-        for (entry in modelCache.values) {
+        val entries = synchronized(modelCacheLock) { modelCache.values.toList() }
+        for (entry in entries) {
             entry.models.find { it.id == id }?.let { return it }
         }
         return null
     }
 
     private suspend fun fetchModelsFromNetwork(
+        apiKey: String,
+        query: ModelListQuery,
+    ): List<OpenRouterModel> =
+        withApiRetry { fetchModelsOnce(apiKey, query) }
+
+    private suspend fun fetchModelsOnce(
         apiKey: String,
         query: ModelListQuery,
     ): List<OpenRouterModel> =
@@ -100,10 +138,7 @@ class OpenRouterClient(
             val response = client.newCall(request).execute()
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw OpenRouterApiException(
-                    message = "Failed to load models (${response.code}).",
-                    code = response.code,
-                )
+                throw response.apiException(body)
             }
 
             val json = JSONObject(body)
@@ -128,8 +163,16 @@ class OpenRouterClient(
                         },
                         pricing = pricingJson?.let {
                             ModelPricing(
-                                prompt = it.optString("prompt").ifBlank { null },
-                                completion = it.optString("completion").ifBlank { null },
+                                prompt = it.optString("prompt").ifBlank { null }
+                                    ?.takeIf { value ->
+                                        value.toDoubleOrNull()?.let { price -> price >= 0 }
+                                            ?: true
+                                    },
+                                completion = it.optString("completion").ifBlank { null }
+                                    ?.takeIf { value ->
+                                        value.toDoubleOrNull()?.let { price -> price >= 0 }
+                                            ?: true
+                                    },
                             )
                         },
                         description = item.optString("description").ifBlank { null },
@@ -163,7 +206,42 @@ class OpenRouterClient(
         reasoning: ReasoningRequest?,
         maxTokens: Int?,
         requestImageOutput: Boolean,
-    ): String = withContext(Dispatchers.IO) {
+        providerPreferences: ProviderPreferences,
+        sessionId: String?,
+        structuredSchema: JSONObject?,
+        structuredSchemaName: String?,
+        requireParameters: Boolean,
+    ): ChatCompletionResult = withApiRetry {
+        chatCompletionOnce(
+            apiKey = apiKey,
+            model = model,
+            messages = messages,
+            enableWebSearch = enableWebSearch,
+            reasoning = reasoning,
+            maxTokens = maxTokens,
+            requestImageOutput = requestImageOutput,
+            providerPreferences = providerPreferences,
+            sessionId = sessionId,
+            structuredSchema = structuredSchema,
+            structuredSchemaName = structuredSchemaName,
+            requireParameters = requireParameters,
+        )
+    }
+
+    private suspend fun chatCompletionOnce(
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessageDto>,
+        enableWebSearch: Boolean,
+        reasoning: ReasoningRequest?,
+        maxTokens: Int?,
+        requestImageOutput: Boolean,
+        providerPreferences: ProviderPreferences,
+        sessionId: String?,
+        structuredSchema: JSONObject?,
+        structuredSchemaName: String?,
+        requireParameters: Boolean,
+    ): ChatCompletionResult = withContext(Dispatchers.IO) {
         val request = buildChatCompletionRequest(
             apiKey = apiKey,
             model = model,
@@ -173,25 +251,45 @@ class OpenRouterClient(
             reasoning = reasoning,
             maxTokens = maxTokens,
             requestImageOutput = requestImageOutput,
+            providerPreferences = providerPreferences,
+            sessionId = sessionId,
+            structuredSchema = structuredSchema,
+            structuredSchemaName = structuredSchemaName,
+            requireParameters = requireParameters,
         )
         val response = client.newCall(request).execute()
         val body = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
-            throw OpenRouterApiException(
-                message = parseErrorMessage(body, response.code),
-                code = response.code,
-            )
+            throw response.apiException(body)
         }
 
         val json = JSONObject(body)
+        val webSearchSteps = if (enableWebSearch) {
+            WebSearchStreamParser().apply { parseChunk(body) }.currentSteps()
+        } else {
+            emptyList()
+        }
+        val usage = json.optJSONObject("usage")?.let(::parseUsage)
         val choices = json.optJSONArray("choices") ?: JSONArray()
-        if (choices.length() == 0) return@withContext ""
+        if (choices.length() == 0) {
+            return@withContext ChatCompletionResult(
+                text = "",
+                webSearchSteps = webSearchSteps,
+                usage = usage,
+            )
+        }
         val message = choices.getJSONObject(0).optJSONObject("message")
-        extractContentText(message?.opt("content"))
-            .let { text ->
-                val images = extractContentText(message?.optJSONArray("images"))
-                joinContent(text, images)
-            }
+        val text = extractContentText(message?.opt("content")).let { contentText ->
+            val images = extractContentText(message?.optJSONArray("images"))
+            val refusal = message?.optString("refusal").orEmpty()
+            joinContent(contentText, images, refusal)
+        }
+        ChatCompletionResult(
+            text = text,
+            webSearchSteps = webSearchSteps,
+            reasoning = message?.let(::parseReasoningDelta),
+            usage = usage,
+        )
     }
 
     override fun chatCompletionStream(
@@ -202,6 +300,10 @@ class OpenRouterClient(
         reasoning: ReasoningRequest?,
         maxTokens: Int?,
         requestImageOutput: Boolean,
+        providerPreferences: ProviderPreferences,
+        sessionId: String?,
+        webSearchMaxResults: Int?,
+        maxToolCalls: Int?,
     ): Flow<StreamDelta> = callbackFlow {
         val request = buildChatCompletionRequest(
             apiKey = apiKey,
@@ -212,6 +314,10 @@ class OpenRouterClient(
             reasoning = reasoning,
             maxTokens = maxTokens,
             requestImageOutput = requestImageOutput,
+            providerPreferences = providerPreferences,
+            sessionId = sessionId,
+            webSearchMaxResults = webSearchMaxResults,
+            maxToolCalls = maxToolCalls,
         )
         val webSearchParser = if (enableWebSearch) WebSearchStreamParser() else null
         val call = client.newCall(request)
@@ -221,10 +327,7 @@ class OpenRouterClient(
                 val body = response.body
                 if (!response.isSuccessful) {
                     val err = runCatching { body.string() }.getOrDefault("")
-                    throw OpenRouterApiException(
-                        message = parseErrorMessage(err, response.code),
-                        code = response.code,
-                    )
+                    throw response.apiException(err)
                 }
                 val source = body.source()
                 while (isActive && !source.exhausted()) {
@@ -235,13 +338,18 @@ class OpenRouterClient(
                     val parsed = parseStreamDelta(data)
                     val webSearchSteps = webSearchParser?.parseChunk(data)
                     if (parsed == null && webSearchSteps == null) continue
-                    trySend(
-                        StreamDelta(
-                            content = parsed?.content,
-                            reasoning = parsed?.reasoning,
-                            webSearchSteps = webSearchSteps,
-                        ),
+                    val delta = StreamDelta(
+                        content = parsed?.content,
+                        reasoning = parsed?.reasoning,
+                        webSearchSteps = webSearchSteps,
+                        finishReason = parsed?.finishReason,
+                        usage = parsed?.usage,
+                        error = parsed?.error,
                     )
+                    val sent = trySend(delta)
+                    if (sent.isFailure && isActive) {
+                        launch { send(delta) }
+                    }
                 }
                 close()
             } catch (e: Exception) {
@@ -257,12 +365,48 @@ class OpenRouterClient(
     override suspend fun createSpeech(
         apiKey: String,
         request: SpeechRequest,
+    ): SpeechResult = withApiRetry {
+        createSpeechWithFormatFallback(apiKey, request)
+    }
+
+    private suspend fun createSpeechWithFormatFallback(
+        apiKey: String,
+        request: SpeechRequest,
+    ): SpeechResult {
+        val format = request.responseFormat?.takeIf { it.isNotBlank() }
+        val attempts = buildList {
+            add(request.voice to format)
+            if (!request.voice.isNullOrBlank()) {
+                add(null to format)
+            }
+            if (format != null) {
+                val alternate = if (format.equals("pcm", ignoreCase = true)) "mp3" else "pcm"
+                add(null to alternate)
+            }
+        }.distinct()
+        var lastError: OpenRouterApiException? = null
+        for ((voice, attemptFormat) in attempts) {
+            try {
+                return createSpeechOnce(apiKey, request, voice, attemptFormat)
+            } catch (e: OpenRouterApiException) {
+                if (e.code != 400) throw e
+                lastError = e
+            }
+        }
+        throw lastError ?: OpenRouterApiException("TTS request failed.", 400)
+    }
+
+    private suspend fun createSpeechOnce(
+        apiKey: String,
+        request: SpeechRequest,
+        voice: String?,
+        format: String?,
     ): SpeechResult = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             put("model", request.model)
             put("input", request.input)
-            request.voice?.takeIf { it.isNotBlank() }?.let { put("voice", it) }
-            request.responseFormat?.takeIf { it.isNotBlank() }?.let { put("response_format", it) }
+            voice?.takeIf { it.isNotBlank() }?.let { put("voice", it) }
+            format?.let { put("response_format", it) }
             request.speed?.let { put("speed", it) }
         }
         val httpRequest = Request.Builder()
@@ -275,18 +419,24 @@ class OpenRouterClient(
         val bytes = response.body?.bytes() ?: ByteArray(0)
         if (!response.isSuccessful) {
             val text = runCatching { String(bytes) }.getOrDefault("")
-            throw OpenRouterApiException(
-                message = parseErrorMessage(text.ifBlank { "" }, response.code),
-                code = response.code,
-            )
+            throw response.apiException(text)
         }
         if (bytes.isEmpty()) {
-            throw OpenRouterApiException("TTS response was empty.", response.code)
+            throw OpenRouterApiException("TTS response was empty.", response.code())
         }
         SpeechResult(audioBytes = bytes, contentType = response.body?.contentType()?.toString())
     }
 
     override suspend fun createImage(
+        apiKey: String,
+        request: ImageRequest,
+    ): ImageResult = withApiRetry(
+        retryable = { error -> error.code == 429 || error.code == 503 || error.isRetryable },
+    ) {
+        createImageOnce(apiKey, request)
+    }
+
+    private suspend fun createImageOnce(
         apiKey: String,
         request: ImageRequest,
     ): ImageResult = withContext(Dispatchers.IO) {
@@ -297,6 +447,27 @@ class OpenRouterClient(
             request.resolution?.takeIf { it.isNotBlank() }?.let { put("resolution", it) }
             request.aspectRatio?.takeIf { it.isNotBlank() }?.let { put("aspect_ratio", it) }
             request.outputFormat?.takeIf { it.isNotBlank() }?.let { put("output_format", it) }
+            request.quality?.takeIf { it.isNotBlank() }?.let { put("quality", it) }
+            request.size?.takeIf { it.isNotBlank() }?.let { put("size", it) }
+            request.seed?.let { put("seed", it) }
+            if (request.inputReferences.isNotEmpty()) {
+                put(
+                    "input_references",
+                    JSONArray().apply {
+                        request.inputReferences.forEach { dataUrl ->
+                            put(
+                                JSONObject().apply {
+                                    put("type", "image_url")
+                                    put(
+                                        "image_url",
+                                        JSONObject().apply { put("url", dataUrl) },
+                                    )
+                                },
+                            )
+                        }
+                    },
+                )
+            }
         }
         val httpRequest = Request.Builder()
             .url(BASE_URL + "/api/v1/images")
@@ -307,35 +478,65 @@ class OpenRouterClient(
         val response = client.newCall(httpRequest).execute()
         val body = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
-            throw OpenRouterApiException(
-                message = parseErrorMessage(body, response.code),
-                code = response.code,
-            )
+            throw response.apiException(body)
         }
 
         val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
         val images = buildList {
             for (i in 0 until data.length()) {
                 val item = data.optJSONObject(i) ?: continue
-                val b64 = item.optString("b64_json").ifBlank { item.optString("b64") }
-                if (b64.isBlank()) continue
-                val decoded = runCatching { Base64.decode(b64, Base64.DEFAULT) }
-                    .getOrNull() ?: continue
                 val mediaType = item.optString("media_type").ifBlank { "image/png" }
-                add(GeneratedImage(bytes = decoded, mediaType = mediaType))
+                val b64 = item.optString("b64_json").ifBlank { item.optString("b64") }
+                val decoded = if (b64.isNotBlank()) {
+                    runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+                } else {
+                    null
+                }
+                if (decoded != null && decoded.isNotEmpty()) {
+                    add(GeneratedImage(bytes = decoded, mediaType = mediaType))
+                    continue
+                }
+                val url = item.optString("url").takeIf { it.isNotBlank() }
+                if (url != null) {
+                    val bytes = runCatching { downloadRemoteBytes(url) }.getOrNull()
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        add(GeneratedImage(bytes = bytes, mediaType = mediaType))
+                    }
+                }
             }
         }
         if (images.isEmpty()) {
-            throw OpenRouterApiException("Image response contained no image data.", response.code)
+            throw OpenRouterApiException(
+                "Image response contained no image data.",
+                response.code(),
+            )
         }
         ImageResult(images = images)
+    }
+
+    private suspend fun downloadRemoteBytes(url: String): ByteArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(url)
+            .build()
+        val response = client.newCall(request).execute()
+        val bytes = response.body?.bytes() ?: ByteArray(0)
+        if (!response.isSuccessful) {
+            throw response.apiException(runCatching { String(bytes) }.getOrDefault(""))
+        }
+        bytes
     }
 
     override suspend fun createVideo(
         apiKey: String,
         request: VideoRequest,
     ): VideoResult {
-        val submitJson = withContext(Dispatchers.IO) {
+        val submitJson = withApiRetry(
+            retryable = { error ->
+                error.code == 429 ||
+                    (error.code == 402 && error.limitSource == "openrouter_in_flight_budget")
+            },
+        ) {
+            withContext(Dispatchers.IO) {
             val payload = JSONObject().apply {
                 put("model", request.model)
                 request.prompt?.takeIf { it.isNotBlank() }?.let { put("prompt", it) }
@@ -384,13 +585,11 @@ class OpenRouterClient(
                 .build()
             val response = client.newCall(httpRequest).execute()
             val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw OpenRouterApiException(
-                    message = parseErrorMessage(body, response.code),
-                    code = response.code,
-                )
+                if (!response.isSuccessful) {
+                    throw response.apiException(body)
+                }
+                JSONObject(body)
             }
-            JSONObject(body)
         }
 
         var status = submitJson.optString("status")
@@ -406,6 +605,7 @@ class OpenRouterClient(
                 throw OpenRouterApiException("Video job did not return a polling URL.", 0)
             }
             var waitMs = VIDEO_POLL_INITIAL_DELAY_MS
+            var consecutivePollFailures = 0
             val deadline = System.currentTimeMillis() + VIDEO_POLL_TIMEOUT_MS
             while (status !in VIDEO_TERMINAL_STATUSES) {
                 if (System.currentTimeMillis() >= deadline) {
@@ -413,29 +613,36 @@ class OpenRouterClient(
                 }
                 delay(waitMs)
                 waitMs = (waitMs * 3 / 2).coerceAtMost(VIDEO_POLL_MAX_DELAY_MS)
-                jobJson = withContext(Dispatchers.IO) {
-                    val pollRequest = Request.Builder()
-                        .url(pollingUrl)
-                        .header("Authorization", "Bearer $apiKey")
-                        .get()
-                        .build()
-                    val response = client.newCall(pollRequest).execute()
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        throw OpenRouterApiException(
-                            message = parseErrorMessage(body, response.code),
-                            code = response.code,
-                        )
+                try {
+                    jobJson = withContext(Dispatchers.IO) {
+                        val pollBuilder = Request.Builder()
+                            .url(pollingUrl)
+                            .get()
+                        if (isOpenRouterUrl(pollingUrl)) {
+                            pollBuilder.header("Authorization", "Bearer $apiKey")
+                        }
+                        val response = client.newCall(pollBuilder.build()).execute()
+                        val body = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            throw response.apiException(body)
+                        }
+                        JSONObject(body)
                     }
-                    JSONObject(body)
+                    consecutivePollFailures = 0
+                    status = jobJson.optString("status")
+                } catch (e: OpenRouterApiException) {
+                    consecutivePollFailures++
+                    if (consecutivePollFailures >= 3) throw e
                 }
-                status = jobJson.optString("status")
             }
         }
 
         when (status) {
             "failed", "cancelled", "expired" -> {
-                val detail = jobJson.optString("error").ifBlank { status }
+                val detail = jobJson.optJSONObject("error")
+                    ?.optString("message")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: jobJson.optString("error").ifBlank { status }
                 throw OpenRouterApiException("Video generation $detail.", 0)
             }
         }
@@ -456,6 +663,11 @@ class OpenRouterClient(
     override suspend fun transcribeAudio(
         apiKey: String,
         request: TranscriptionRequest,
+    ): String = withApiRetry { transcribeAudioOnce(apiKey, request) }
+
+    private suspend fun transcribeAudioOnce(
+        apiKey: String,
+        request: TranscriptionRequest,
     ): String = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             put("model", request.model)
@@ -467,6 +679,16 @@ class OpenRouterClient(
                 },
             )
             request.language?.takeIf { it.isNotBlank() }?.let { put("language", it) }
+            request.responseFormat?.takeIf { it.isNotBlank() }
+                ?.let { put("response_format", it) }
+            if (request.timestampGranularities.isNotEmpty()) {
+                put(
+                    "timestamp_granularities",
+                    JSONArray().apply {
+                        request.timestampGranularities.forEach { put(it) }
+                    },
+                )
+            }
         }
         val httpRequest = Request.Builder()
             .url(BASE_URL + "/api/v1/audio/transcriptions")
@@ -477,13 +699,10 @@ class OpenRouterClient(
         val response = client.newCall(httpRequest).execute()
         val body = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
-            throw OpenRouterApiException(
-                message = parseErrorMessage(body, response.code),
-                code = response.code,
-            )
+            throw response.apiException(body)
         }
         JSONObject(body).optString("text").ifBlank {
-            throw OpenRouterApiException("Transcription returned no text.", response.code)
+            throw OpenRouterApiException("Transcription returned no text.", response.code())
         }
     }
 
@@ -496,6 +715,13 @@ class OpenRouterClient(
         reasoning: ReasoningRequest? = null,
         maxTokens: Int? = null,
         requestImageOutput: Boolean = false,
+        providerPreferences: ProviderPreferences = ProviderPreferences.Default,
+        sessionId: String? = null,
+        structuredSchema: JSONObject? = null,
+        structuredSchemaName: String? = null,
+        requireParameters: Boolean = false,
+        webSearchMaxResults: Int? = null,
+        maxToolCalls: Int? = null,
     ): Request {
         val messagesJson = JSONArray().apply {
             messages.forEach { message ->
@@ -506,6 +732,43 @@ class OpenRouterClient(
             put("model", model)
             put("messages", messagesJson)
             put("stream", stream)
+            put(
+                "cache_control",
+                JSONObject().apply { put("type", "ephemeral") },
+            )
+            sessionId?.takeIf { it.isNotBlank() }?.let {
+                put("session_id", it.take(256))
+            }
+            put(
+                "plugins",
+                JSONArray().apply {
+                    put(JSONObject().apply { put("id", "context-compression") })
+                },
+            )
+            val providerJson = providerPreferences.toJson()
+                ?: if (requireParameters) JSONObject() else null
+            if (providerJson != null) {
+                if (requireParameters) {
+                    providerJson.put("require_parameters", true)
+                }
+                put("provider", providerJson)
+            }
+            if (structuredSchema != null) {
+                put(
+                    "response_format",
+                    JSONObject().apply {
+                        put("type", "json_schema")
+                        put(
+                            "json_schema",
+                            JSONObject().apply {
+                                put("name", structuredSchemaName ?: "response")
+                                put("strict", true)
+                                put("schema", structuredSchema)
+                            },
+                        )
+                    },
+                )
+            }
             if (requestImageOutput) {
                 // Chat-native image output (e.g. Gemini image-via-chat): without
                 // modalities the model returns text only, even when its
@@ -522,10 +785,27 @@ class OpenRouterClient(
                         put(
                             JSONObject().apply {
                                 put("type", "openrouter:web_search")
+                                webSearchMaxResults?.let { maxResults ->
+                                    put(
+                                        "parameters",
+                                        JSONObject().apply {
+                                            put(
+                                                "max_results",
+                                                maxResults.coerceIn(1, 25),
+                                            )
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                        put(
+                            JSONObject().apply {
+                                put("type", "openrouter:datetime")
                             },
                         )
                     },
                 )
+                maxToolCalls?.let { put("max_tool_calls", it.coerceIn(1, 30)) }
             }
             if (reasoning != null) {
                 put("reasoning", reasoning.toJson())
@@ -549,9 +829,10 @@ class OpenRouterClient(
             val audio = message.audioBase64
             val format = message.audioFormat
             val images = message.imageDataUrls
+            val videos = message.videoUrls
             val files = message.fileParts
             val multimodal = (!audio.isNullOrBlank() && !format.isNullOrBlank()) ||
-                images.isNotEmpty() || files.isNotEmpty()
+                images.isNotEmpty() || videos.isNotEmpty() || files.isNotEmpty()
             if (multimodal) {
                 put(
                     "content",
@@ -572,6 +853,19 @@ class OpenRouterClient(
                                         "image_url",
                                         JSONObject().apply {
                                             put("url", dataUrl)
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                        videos.forEach { videoUrl ->
+                            put(
+                                JSONObject().apply {
+                                    put("type", "video_url")
+                                    put(
+                                        "video_url",
+                                        JSONObject().apply {
+                                            put("url", videoUrl)
                                         },
                                     )
                                 },
@@ -613,6 +907,9 @@ class OpenRouterClient(
         }
 
     override suspend fun fetchKeyInfo(apiKey: String): OpenRouterKeyInfo =
+        withApiRetry { fetchKeyInfoOnce(apiKey) }
+
+    private suspend fun fetchKeyInfoOnce(apiKey: String): OpenRouterKeyInfo =
         withContext(Dispatchers.IO) {
             val request = Request.Builder()
                 .url(BASE_URL + "/api/v1/key")
@@ -622,10 +919,7 @@ class OpenRouterClient(
             val response = client.newCall(request).execute()
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw OpenRouterApiException(
-                    message = parseErrorMessage(body, response.code),
-                    code = response.code,
-                )
+                throw response.apiException(body)
             }
 
             val data = JSONObject(body).optJSONObject("data")
@@ -666,22 +960,24 @@ class OpenRouterClient(
 
     private suspend fun downloadGeneratedVideo(apiKey: String, url: String): GeneratedVideo =
         withContext(Dispatchers.IO) {
-            val request = Request.Builder()
+            val openRouterHost = isOpenRouterUrl(url)
+            if (!openRouterHost && !url.startsWith("https://", ignoreCase = true)) {
+                throw OpenRouterApiException("Refusing insecure video download URL.", 0)
+            }
+            val requestBuilder = Request.Builder()
                 .url(url)
-                .header("Authorization", "Bearer $apiKey")
                 .get()
-                .build()
-            val response = client.newCall(request).execute()
+            if (openRouterHost) {
+                requestBuilder.header("Authorization", "Bearer $apiKey")
+            }
+            val response = client.newCall(requestBuilder.build()).execute()
             val bytes = response.body?.bytes() ?: ByteArray(0)
             if (!response.isSuccessful) {
                 val text = runCatching { String(bytes) }.getOrDefault("")
-                throw OpenRouterApiException(
-                    message = parseErrorMessage(text.ifBlank { "" }, response.code),
-                    code = response.code,
-                )
+                throw response.apiException(text)
             }
             if (bytes.isEmpty()) {
-                throw OpenRouterApiException("Downloaded video was empty.", response.code)
+                throw OpenRouterApiException("Downloaded video was empty.", response.code())
             }
             val mediaType = response.header("Content-Type")
                 ?.substringBefore(';')
@@ -697,11 +993,19 @@ class OpenRouterClient(
         const val APP_TITLE = "Convo"
         const val MODEL_CACHE_TTL_MILLIS = 10 * 60 * 1000L // 10 minutes
         const val MODEL_CACHE_MAX_ENTRIES = 24
-        const val VIDEO_POLL_INITIAL_DELAY_MS = 2_000L
-        const val VIDEO_POLL_MAX_DELAY_MS = 8_000L
+        const val MAX_RETRY_ATTEMPTS = 2
+        const val RETRY_BASE_DELAY_MS = 1_000L
+        const val MAX_RETRY_DELAY_MS = 30_000L
+        const val VIDEO_POLL_INITIAL_DELAY_MS = 10_000L
+        const val VIDEO_POLL_MAX_DELAY_MS = 30_000L
         const val VIDEO_POLL_TIMEOUT_MS = 12 * 60 * 1000L // 12 minutes
         val VIDEO_TERMINAL_STATUSES = setOf("completed", "failed", "cancelled", "expired")
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun isOpenRouterUrl(url: String): Boolean =
+            runCatching {
+                java.net.URL(url).host.equals("openrouter.ai", ignoreCase = true)
+            }.getOrDefault(false)
 
         fun resolveOpenRouterUrl(raw: String): String {
             val url = raw.trim()

@@ -356,6 +356,7 @@ private fun ChatState.settleInterruptedAssistant(index: Int) {
             thinkingStartedAtElapsed = null,
             webSearchSteps = existing.webSearchSteps.map { it.copy(isSearching = false) },
             segments = emptyList(),
+            usage = null,
             variantIndex = saved.lastIndex,
         )
         return
@@ -561,6 +562,13 @@ internal fun ChatState.regenerateImpl(messageId: Long) {
     } else {
         existing.segmentVariants
     }
+    val priorUsage = if (existing.usageVariants.isNotEmpty()) {
+        existing.usageVariants
+    } else if (existing.usage != null && prior.size == 1) {
+        listOf(existing.usage)
+    } else {
+        existing.usageVariants
+    }
     messages[index] = existing.copy(
         content = "",
         attachments = emptyList(),
@@ -571,6 +579,8 @@ internal fun ChatState.regenerateImpl(messageId: Long) {
         webSearchStepVariants = priorWebSearch,
         segments = emptyList(),
         segmentVariants = priorSegments,
+        usage = null,
+        usageVariants = priorUsage,
         stoppedWhileThinking = false,
         expectStreamedThinking = snapshotExpectStreamedThinking(model),
         expectWebSearch = isSearchEnabled && model.supportsWebSearch,

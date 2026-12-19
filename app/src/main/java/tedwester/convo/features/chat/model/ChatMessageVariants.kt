@@ -1,5 +1,7 @@
 package tedwester.convo.features.chat.model
 
+import tedwester.convo.core.network.model.ChatUsage
+
 internal fun ChatMessage.ensureVariantContinuations(variantCount: Int): List<List<ChatMessage>> {
     if (variantCount <= 0) return emptyList()
     val current = variantContinuations
@@ -59,6 +61,17 @@ internal fun List<List<AssistantSegment>>.appendAlignedSegments(
         listOf(newSegments)
     }
 
+internal fun List<ChatUsage?>.appendAlignedUsage(
+    priorSize: Int,
+    append: Boolean,
+    newUsage: ChatUsage?,
+): List<ChatUsage?> =
+    if (append && priorSize > 0) {
+        alignedWithVariantCount(priorSize) { null } + newUsage
+    } else {
+        listOf(newUsage)
+    }
+
 internal fun ChatMessage.withActiveVariantFields(index: Int): ChatMessage {
     val saved = savedVariants()
     val clamped = clampVariantIndex(index)
@@ -73,6 +86,8 @@ internal fun ChatMessage.withActiveVariantFields(index: Int): ChatMessage {
     val segmentsForVariant = segmentVariants.getOrNull(clamped)
         ?: segments.takeIf { clamped == variantIndex }
         ?: emptyList()
+    val usageForVariant = usageVariants.getOrNull(clamped)
+        ?: usage.takeIf { clamped == variantIndex }
     val attachmentsForVariant = savedAttachmentVariants().getOrNull(clamped)
         ?: attachments.takeIf { clamped == variantIndex }
         ?: emptyList()
@@ -83,6 +98,7 @@ internal fun ChatMessage.withActiveVariantFields(index: Int): ChatMessage {
         thoughtDurationMs = thoughtDurationForVariant,
         webSearchSteps = webSearchForVariant,
         segments = segmentsForVariant,
+        usage = usageForVariant,
         variantIndex = clamped,
         variants = variants.ifEmpty { saved },
         attachmentVariants = attachmentVariants.ifEmpty { savedAttachmentVariants() },

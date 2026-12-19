@@ -1,5 +1,6 @@
 package tedwester.convo.core.network.model
 
+import org.json.JSONObject
 import tedwester.convo.features.chat.model.ReasoningEffort
 
 data class OpenRouterModel(
@@ -232,7 +233,9 @@ data class OpenRouterModel(
     }
 
     val promptPricePerMillion: Double?
-        get() = pricing?.prompt?.toDoubleOrNull()?.times(1_000_000.0)
+        get() = pricing?.prompt?.toDoubleOrNull()
+            ?.takeIf { it >= 0.0 }
+            ?.times(1_000_000.0)
 
     val isFree: Boolean
         get() {
@@ -240,6 +243,7 @@ data class OpenRouterModel(
             val prompt = pricing?.prompt?.toDoubleOrNull()
             val completion = pricing?.completion?.toDoubleOrNull()
             if (prompt == null && completion == null) return false
+            if ((prompt ?: 0.0) < 0.0 || (completion ?: 0.0) < 0.0) return false
             return (prompt ?: 0.0) == 0.0 && (completion ?: 0.0) == 0.0
         }
 
@@ -359,6 +363,10 @@ data class ImageRequest(
     val resolution: String? = null,
     val aspectRatio: String? = null,
     val outputFormat: String? = null,
+    val quality: String? = null,
+    val size: String? = null,
+    val seed: Int? = null,
+    val inputReferences: List<String> = emptyList(),
 )
 
 data class GeneratedImage(
@@ -423,6 +431,36 @@ data class TranscriptionRequest(
     val format: String,
 
     val language: String? = null,
+
+    val responseFormat: String? = null,
+
+    val timestampGranularities: List<String> = emptyList(),
+)
+
+data class ProviderPreferences(
+    val sort: String? = null,
+    val zdr: Boolean = false,
+    val denyDataCollection: Boolean = false,
+) {
+    fun toJson(): JSONObject? {
+        if (sort.isNullOrBlank() && !zdr && !denyDataCollection) return null
+        return JSONObject().apply {
+            sort?.takeIf { it.isNotBlank() }?.let { put("sort", it) }
+            if (zdr) put("zdr", true)
+            if (denyDataCollection) put("data_collection", "deny")
+        }
+    }
+
+    companion object {
+        val Default = ProviderPreferences()
+    }
+}
+
+data class ChatCompletionResult(
+    val text: String,
+    val webSearchSteps: List<WebSearchStep> = emptyList(),
+    val reasoning: String? = null,
+    val usage: ChatUsage? = null,
 )
 
 data class ChatMessageDto(
@@ -435,6 +473,8 @@ data class ChatMessageDto(
     val audioFormat: String? = null,
 
     val imageDataUrls: List<String> = emptyList(),
+
+    val videoUrls: List<String> = emptyList(),
 
     val fileParts: List<FilePayload> = emptyList(),
 )

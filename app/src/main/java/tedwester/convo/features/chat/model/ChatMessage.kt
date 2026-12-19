@@ -1,5 +1,7 @@
 package tedwester.convo.features.chat.model
 
+import tedwester.convo.core.network.model.ChatUsage
+
 enum class MessageAuthor {
     User,
     Assistant,
@@ -46,6 +48,10 @@ data class ChatMessage(
     val segments: List<AssistantSegment> = emptyList(),
 
     val segmentVariants: List<List<AssistantSegment>> = emptyList(),
+
+    val usage: ChatUsage? = null,
+
+    val usageVariants: List<ChatUsage?> = emptyList(),
 
     val expectWebSearch: Boolean = false,
 
@@ -170,6 +176,16 @@ data class ChatMessage(
         return thoughtDurationMs
     }
 
+    fun activeUsage(): ChatUsage? = usageAt(variantIndex)
+
+    fun usageAt(index: Int): ChatUsage? {
+        if (isStreaming) return usage
+        if (usageVariants.isNotEmpty()) {
+            return usageVariants.getOrNull(index) ?: usageVariants.lastOrNull() ?: usage
+        }
+        return usage
+    }
+
     fun activeWebSearchSteps(): List<WebSearchStep> = webSearchStepsAt(variantIndex)
 
     fun webSearchStepsAt(index: Int): List<WebSearchStep> {
@@ -281,6 +297,7 @@ internal fun ChatMessage.asStopped(): ChatMessage {
         appending,
         finalizedSegments,
     )
+    val nextUsage = usageVariants.appendAlignedUsage(variants.size, appending, usage)
     return copy(
         content = text,
         isStreaming = false,
@@ -292,6 +309,7 @@ internal fun ChatMessage.asStopped(): ChatMessage {
         webSearchStepVariants = nextSearch,
         segments = finalizedSegments,
         segmentVariants = nextSegments,
+        usageVariants = nextUsage,
         stoppedWhileThinking = text == STOPPED_RESPONSE_TEXT && reasoning.isNotBlank(),
         thinkingStartedAtElapsed = null,
         webSearchSteps = finalizedSearch,

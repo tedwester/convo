@@ -7,10 +7,15 @@ import tedwester.convo.features.chat.model.ReasoningPreferences
 data class ReasoningRequest(
     val effort: String,
     val exclude: Boolean,
+    val maxTokens: Int? = null,
 ) {
     fun toJson(): JSONObject =
         JSONObject().apply {
-            put("effort", effort)
+            if (maxTokens != null) {
+                put("max_tokens", maxTokens)
+            } else {
+                put("effort", effort)
+            }
             put("exclude", exclude)
         }
 
@@ -28,9 +33,13 @@ data class ReasoningRequest(
                 ?: levels.firstOrNull { it == ReasoningEffort.Medium }
                 ?: levels.firstOrNull()
                 ?: ReasoningEffort.Medium
+            val tokenBudget = prefs.reasoningTokenBudget?.takeIf {
+                model.reasoningConfig?.supportsMaxTokens == true
+            }
             return ReasoningRequest(
                 effort = effort.apiValue,
                 exclude = !prefs.streamThinking,
+                maxTokens = tokenBudget,
             )
         }
     }
