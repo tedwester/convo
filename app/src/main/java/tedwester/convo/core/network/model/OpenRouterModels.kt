@@ -2,6 +2,7 @@ package tedwester.convo.core.network.model
 
 import org.json.JSONObject
 import tedwester.convo.features.chat.model.ReasoningEffort
+import tedwester.convo.features.chat.model.WebSearchStep
 
 data class OpenRouterModel(
     val id: String,
