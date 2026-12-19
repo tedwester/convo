@@ -65,7 +65,7 @@ class OpenRouterClient(
     private fun Response.apiException(body: String): OpenRouterApiException =
         parseApiException(
             body = body,
-            code = code(),
+            code = code,
             retryAfterSeconds = parseRetryAfterSeconds(header("Retry-After")),
             generationId = header("X-Generation-Id"),
         )
@@ -422,7 +422,7 @@ class OpenRouterClient(
             throw response.apiException(text)
         }
         if (bytes.isEmpty()) {
-            throw OpenRouterApiException("TTS response was empty.", response.code())
+            throw OpenRouterApiException("TTS response was empty.", response.code)
         }
         SpeechResult(audioBytes = bytes, contentType = response.body?.contentType()?.toString())
     }
@@ -508,7 +508,7 @@ class OpenRouterClient(
         if (images.isEmpty()) {
             throw OpenRouterApiException(
                 "Image response contained no image data.",
-                response.code(),
+                response.code,
             )
         }
         ImageResult(images = images)
@@ -702,7 +702,7 @@ class OpenRouterClient(
             throw response.apiException(body)
         }
         JSONObject(body).optString("text").ifBlank {
-            throw OpenRouterApiException("Transcription returned no text.", response.code())
+            throw OpenRouterApiException("Transcription returned no text.", response.code)
         }
     }
 
@@ -977,7 +977,7 @@ class OpenRouterClient(
                 throw response.apiException(text)
             }
             if (bytes.isEmpty()) {
-                throw OpenRouterApiException("Downloaded video was empty.", response.code())
+                throw OpenRouterApiException("Downloaded video was empty.", response.code)
             }
             val mediaType = response.header("Content-Type")
                 ?.substringBefore(';')

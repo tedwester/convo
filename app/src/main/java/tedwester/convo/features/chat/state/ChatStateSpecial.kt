@@ -11,7 +11,6 @@ import tedwester.convo.core.network.model.ImageRequest
 import tedwester.convo.core.network.model.OpenRouterModel
 import tedwester.convo.core.network.model.ProviderPreferences
 import tedwester.convo.core.network.model.SpeechRequest
-import tedwester.convo.core.network.model.WebSearchStep
 import tedwester.convo.core.network.model.TranscriptionRequest
 import tedwester.convo.core.network.model.VideoFrameImage
 import tedwester.convo.core.network.model.VideoRequest
@@ -24,6 +23,7 @@ import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.features.chat.model.EMPTY_RESPONSE_TEXT
 import tedwester.convo.features.chat.model.MessageAuthor
+import tedwester.convo.features.chat.model.WebSearchStep
 
 internal fun ChatState.runSpeechReply(
     model: OpenRouterModel,
