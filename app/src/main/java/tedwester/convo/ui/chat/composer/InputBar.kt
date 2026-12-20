@@ -267,6 +267,8 @@ fun InputBar(
     isEditingMessage: Boolean = false,
     onCancelEdit: () -> Unit = {},
     textFieldAnchor: RectAnchor? = null,
+    isQueueingFollowup: Boolean = false,
+    onQueueFollowup: () -> Unit = {},
 ) {
     val dark = isSystemInDarkTheme()
     val boxColor = if (dark) DarkChatBox else LightChatBox
@@ -276,6 +278,7 @@ fun InputBar(
             value.isNotBlank() ||
             attachments.isNotEmpty()
         )
+    val actionRunning = isRunning && !isQueueingFollowup
     val outerRadius = ConvoRingGapTokens.ComposerOuterRadius
     val ringGap = ConvoRingGapTokens.Gap
     val outerShape = RoundedCornerShape(outerRadius)
@@ -623,7 +626,7 @@ fun InputBar(
                         ActionButton(
                             dark = dark,
                             canSend = false,
-                            isRunning = isRunning,
+                            isRunning = actionRunning,
                             isRecording = isRecording,
                             supportsVoiceInput = true,
                             forceWaveform = false,
@@ -631,7 +634,7 @@ fun InputBar(
                             micOnlyMode = true,
                             onSend = {
                                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                onSend()
+                                if (isQueueingFollowup) onQueueFollowup() else onSend()
                             },
                             onMicClick = {
                                 if (isDictating || isRunning) return@ActionButton
@@ -648,7 +651,7 @@ fun InputBar(
                             ActionButton(
                                 dark = dark,
                                 canSend = canSend && !isVoiceSession,
-                                isRunning = isRunning && !isVoiceSession,
+                                isRunning = actionRunning && !isVoiceSession,
                                 isRecording = isRecording || isVoiceSession,
                                 supportsVoiceInput = supportsVoiceInput && !isDictating,
                                 forceWaveform = activeHint == ComposerHint.Voice,
@@ -657,7 +660,7 @@ fun InputBar(
                                 onSend = {
                                     if (isDictating || isVoiceSession) return@ActionButton
                                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    onSend()
+                                    if (isQueueingFollowup) onQueueFollowup() else onSend()
                                 },
                                 onMicClick = {
                                     if (isDictating) return@ActionButton
