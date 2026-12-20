@@ -1,8 +1,16 @@
 ﻿package tedwester.convo.ui.chat.conversation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +33,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -50,6 +63,8 @@ import tedwester.convo.ui.chat.RectAnchor
 import tedwester.convo.ui.chat.attachments.ImageViewerDialog
 import tedwester.convo.ui.chat.attachments.VideoViewerDialog
 import tedwester.convo.ui.chat.composer.InputBar
+import tedwester.convo.ui.components.ConvoIconButton
+import tedwester.convo.ui.icons.ConvoIcons
 import tedwester.convo.ui.chat.message.ChatBubbleBottomGap
 import tedwester.convo.ui.chat.message.ChatScrollController
 import tedwester.convo.ui.chat.message.MessageList
@@ -482,10 +497,67 @@ fun ConversationScreen(
                 !showSystemMessage &&
                 !showReasoningSettings &&
                 !showVoiceSelector
+            val isQueueingFollowup = chatState.isRunning &&
+                (chatState.input.isNotBlank() || chatState.pendingAttachments.isNotEmpty())
+
+            AnimatedVisibility(
+                visible = chatState.followups.isNotEmpty(),
+                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 3 },
+                exit = fadeOut(tween(140)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    chatState.followups.forEachIndexed { index, followup ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                )
+                                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Follow-up",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(
+                                            alpha = 0.55f,
+                                        ),
+                                    ),
+                                )
+                                Text(
+                                    text = followup.text.ifBlank { "Attached files" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            ConvoIconButton(
+                                painter = ConvoIcons.X(),
+                                contentDescription = "Remove follow-up",
+                                onClick = { chatState.removeFollowup(index) },
+                                size = 28.dp,
+                                iconSize = 13.dp,
+                                showBorder = false,
+                            )
+                        }
+                    }
+                }
+            }
+
             InputBar(
                 value = chatState.input,
                 onValueChange = chatState::onInputChange,
                 placeholder = when {
+                    chatState.isRunning -> "Add a follow-up..."
                     isTranscriptionOnly -> "Tap mic to record..."
                     model?.modelKind == ModelKind.VideoGen -> "Describe a video..."
                     model?.modelKind == ModelKind.ImageGen -> "Describe an image..."
@@ -575,6 +647,13 @@ fun ConversationScreen(
                 },
                 isSystemMessageOpen = showSystemMessage || pendingSystemMessage,
                 isRunning = chatState.isRunning,
+                isQueueingFollowup = isQueueingFollowup,
+                onQueueFollowup = {
+                    if (chatState.queueFollowup()) {
+                        dismissKeyboard()
+                        activeScrollController?.scrollToEnd()
+                    }
+                },
                 applyImePadding = false,
                 supportsVoiceInput = isTranscriptionOnly || model?.supportsConversationOrb == true,
                 micOnlyMode = isTranscriptionOnly,

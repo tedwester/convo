@@ -39,6 +39,7 @@ internal fun ChatState.openChatImpl(chatId: String) {
         return
     }
     consumeSendAnimation()
+    followups.clear()
     completions.viewingChatId = chatId
     scope.launch {
         val live = completions.liveMessages(chatId)
@@ -68,6 +69,7 @@ internal fun ChatState.openChatImpl(chatId: String) {
 internal fun ChatState.newChatImpl() {
     completions.viewingChatId = null
     consumeSendAnimation()
+    followups.clear()
     if (messages.isEmpty() && currentChatId == null) {
         applyNewChatDefaultsImpl()
         input = ""
