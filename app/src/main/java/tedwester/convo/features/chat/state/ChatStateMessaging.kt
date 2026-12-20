@@ -2,7 +2,6 @@ package tedwester.convo.features.chat.state
 
 import android.os.SystemClock
 import android.util.Base64
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -19,7 +18,6 @@ import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.features.chat.model.withSearchesFinalized
 import tedwester.convo.features.chat.model.MessageAuthor
-import tedwester.convo.features.chat.model.QueuedFollowup
 import tedwester.convo.features.chat.model.asStopped
 import tedwester.convo.features.chat.model.ensureVariantContinuations
 import tedwester.convo.features.chat.model.withActiveVariantFields
@@ -51,15 +49,6 @@ internal fun ChatState.sendImpl() {
     // read the same draft and launch another send.
     input = ""
     clearPendingAttachments()
-    sendPrepared(text, attachments)
-}
-
-internal fun ChatState.sendPrepared(
-    text: String,
-    attachments: List<ChatAttachment>,
-) {
-    if (isRunning || sendQueued || selectedModel == null) return
-    if (text.isBlank() && attachments.isEmpty()) return
     sendQueued = true
 
     scope.launch {
@@ -95,36 +84,6 @@ internal fun ChatState.sendPrepared(
         }
     }
 }
-
-internal fun ChatState.queueFollowupImpl(): Boolean {
-    if (!isRunning) return false
-    val text = input.trim()
-    val attachments = pendingAttachments.toList()
-    if (text.isEmpty() && attachments.isEmpty()) return false
-    followups.add(QueuedFollowup(text, attachments))
-    input = ""
-    clearPendingAttachments()
-    return true
-}
-
-internal fun ChatState.removeFollowupImpl(index: Int) {
-    if (index in followups.indices) followups.removeAt(index)
-}
-
-internal fun ChatState.drainFollowups() {
-    if (isRunning || sendQueued || followups.isEmpty()) return
-    val next = followups.removeAt(0)
-    scope.launch {
-        delay(FollowupHandoffDelayMs)
-        if (isRunning || sendQueued) {
-            followups.add(0, next)
-            return@launch
-        }
-        sendPrepared(next.text, next.attachments)
-    }
-}
-
-private const val FollowupHandoffDelayMs = 260L
 
 internal fun ChatState.resendUserMessageImpl(
     messageId: Long,

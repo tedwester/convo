@@ -30,7 +30,6 @@ import tedwester.convo.features.chat.model.ChatAttachment
 import tedwester.convo.features.chat.model.ChatMessage
 import tedwester.convo.features.chat.model.ConversationFrame
 import tedwester.convo.features.chat.model.Project
-import tedwester.convo.features.chat.model.QueuedFollowup
 import tedwester.convo.features.chat.model.ReasoningEffort
 import tedwester.convo.features.chat.model.ReasoningPreferences
 import tedwester.convo.ui.chat.modals.ModelFilterState
@@ -149,9 +148,6 @@ class ChatState(
     /** True from the tap that starts a send until that send has created the chat. */
     internal var sendQueued = false
 
-    /** Follow-ups typed while a reply streams, sent in order when it finishes. */
-    val followups = mutableStateListOf<QueuedFollowup>()
-
     private val chatCreateMutex = Mutex()
 
     /** Chats with a title call in flight, so rapid completions never stack them up. */
@@ -241,7 +237,6 @@ class ChatState(
                         activeCompletionSessionId = 0L
                         refreshChatList()
                         maybeGenerateTitle()
-                        drainFollowups()
                     }
                 }
             }
@@ -443,8 +438,6 @@ class ChatState(
     fun updateModelSelectorUiState(state: ModelSelectorUiState) =
         updateModelSelectorUiStateImpl(state)
     fun send() = sendImpl()
-    fun queueFollowup(): Boolean = queueFollowupImpl()
-    fun removeFollowup(index: Int) = removeFollowupImpl(index)
     suspend fun sendVoice(
         audioBytes: ByteArray,
         format: String,
