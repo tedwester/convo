@@ -29,7 +29,7 @@ fun ChatBubble(
     onVoiceAutoPlayStarted: () -> Unit = {},
     onVoicePlaybackFinished: () -> Unit = {},
     onVoicePlaybackPaused: () -> Unit = {},
-    showUsageLabel: Boolean = true,
+    showUsageLabel: Boolean = false,
 ) {
     if (message.author == MessageAuthor.User) {
         UserMessage(

@@ -36,7 +36,7 @@ internal fun AssistantResponseControls(
     onToggleVoiceDisplay: (() -> Unit)? = null,
     onVariantChange: (delta: Int) -> Unit = {},
     usage: ChatUsage? = null,
-    showUsageLabel: Boolean = true,
+    showUsageLabel: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)

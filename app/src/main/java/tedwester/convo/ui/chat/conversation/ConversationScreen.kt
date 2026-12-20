@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,7 +85,7 @@ fun ConversationScreen(
     onOpenMenu: () -> Unit,
     voicePreferences: VoicePreferences = VoicePreferences(),
     composerPreferences: ComposerPreferences = ComposerPreferences(),
-    showUsageLabel: Boolean = true,
+    showUsageLabel: Boolean = false,
 ) {
     val bgColor = MaterialTheme.colorScheme.background
     val context = LocalContext.current
@@ -499,7 +502,13 @@ fun ConversationScreen(
                 !showVoiceSelector
             val isQueueingFollowup = chatState.isRunning &&
                 (chatState.input.isNotBlank() || chatState.pendingAttachments.isNotEmpty())
+            val followupTileColor = if (isSystemInDarkTheme()) {
+                Color(0xFF262524)
+            } else {
+                Color(0xFFD4D8E0)
+            }
 
+            Column(modifier = Modifier.fillMaxWidth()) {
             AnimatedVisibility(
                 visible = chatState.followups.isNotEmpty(),
                 enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 3 },
@@ -508,7 +517,7 @@ fun ConversationScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     chatState.followups.forEachIndexed { index, followup ->
@@ -516,12 +525,18 @@ fun ConversationScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                                )
+                                .background(followupTileColor)
                                 .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Icon(
+                                painter = ConvoIcons.Pencil(),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .size(14.dp),
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Follow-up",
@@ -683,6 +698,7 @@ fun ConversationScreen(
                     composerHintsPending = false
                 },
             )
+            }
         }
 
         activeScrollController?.let { controller ->
