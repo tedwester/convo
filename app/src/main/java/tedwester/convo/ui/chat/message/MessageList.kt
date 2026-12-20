@@ -58,7 +58,7 @@ fun MessageList(
     onVoicePlaybackFinished: () -> Unit = {},
     onVoicePlaybackPaused: () -> Unit = {},
     onAudioPlaybackStarted: () -> Unit = {},
-    showUsageLabel: Boolean = true,
+    showUsageLabel: Boolean = false,
 ) {
     val autoPlayMessageId = if (suppressAutoPlay ||
         (!autoPlayVoiceReplies && !forceAutoPlayVoiceReplies)

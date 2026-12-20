@@ -66,7 +66,7 @@ internal fun AssistantMessage(
     onVoiceAutoPlayStarted: () -> Unit = {},
     onVoicePlaybackFinished: () -> Unit = {},
     onVoicePlaybackPaused: () -> Unit = {},
-    showUsageLabel: Boolean = true,
+    showUsageLabel: Boolean = false,
 ) {
     val reasoning = message.activeReasoning()
     val webSearchSteps = message.activeWebSearchSteps()
@@ -397,7 +397,7 @@ internal fun AssistantMessageActions(
     actionsEnabled: Boolean = true,
     showVoiceAsText: Boolean = false,
     onToggleVoiceDisplay: (() -> Unit)? = null,
-    showUsageLabel: Boolean = true,
+    showUsageLabel: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
